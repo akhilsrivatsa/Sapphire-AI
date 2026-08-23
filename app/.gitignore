@@ -1,0 +1,10 @@
+# https://dart.dev/tools/private-files
+# Created by `dart pub`
+.dart_tool/
+
+# webdev/build_runner output
+build/
+
+# local secrets (Supabase URL/key, etc.)
+.env
+.env.local
