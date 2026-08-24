@@ -102,11 +102,14 @@ class ReviewPage {
     buffer.writeln('<p class="progress">$resolvedCount of ${_sections.length} sections reviewed</p>');
     buffer.writeln('</div>');
 
-    for (final filePath in filePaths) {
+    buffer.writeln(_renderFileNav(filePaths));
+
+    for (var i = 0; i < filePaths.length; i++) {
+      final filePath = filePaths[i];
       final fileSections = _sections.where((s) => s.filePath == filePath).toList();
       final fileResolved = fileSections.where((s) => s.status != null).length;
 
-      buffer.writeln('<section class="file-block">');
+      buffer.writeln('<section class="file-block" id="${_fileAnchorId(i)}">');
       buffer.writeln(
         '<h2>${_escapeHtml(filePath)} '
         '<span class="file-progress">$fileResolved/${fileSections.length}</span></h2>',
@@ -119,6 +122,33 @@ class ReviewPage {
 
     _setHtml(outputElement, buffer.toString());
     _attachButtonListeners();
+  }
+
+  /// The in-page anchor id for the Nth file's section, used to jump
+  /// straight to it from the file nav list. Based on position rather than
+  /// the file path itself, since a path can contain characters that would
+  /// need extra escaping to be a valid HTML id.
+  String _fileAnchorId(int index) => 'file-$index';
+
+  /// Renders the list of changed files as jump links — in whichever order
+  /// GitHub returned them (no sorting yet, see DESIGN.md). Plain anchor
+  /// links, so clicking one just uses the browser's native in-page
+  /// jump — no click handling needed in Dart for this part.
+  String _renderFileNav(List<String> filePaths) {
+    final buffer = StringBuffer();
+    buffer.writeln('<nav class="file-nav">');
+    for (var i = 0; i < filePaths.length; i++) {
+      final filePath = filePaths[i];
+      final fileSections = _sections.where((s) => s.filePath == filePath).toList();
+      final fileResolved = fileSections.where((s) => s.status != null).length;
+
+      buffer.writeln(
+        '<a href="#${_fileAnchorId(i)}">${_escapeHtml(filePath)} '
+        '<span class="file-progress">$fileResolved/${fileSections.length}</span></a>',
+      );
+    }
+    buffer.writeln('</nav>');
+    return buffer.toString();
   }
 
   String _renderSection(Section section) {
