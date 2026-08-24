@@ -21,7 +21,7 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 1. ✅ View a real PR's diff, fetched from GitHub, rendered on the page
 2. ✅ Section-level review actions (LGTM / Needs changes / Deferred)
 3. ✅ Persistence — decisions survive closing/reopening the page (browser local storage for now)
-4. ⬜ File navigation — smarter-than-alphabetical ordering, per-file progress
+4. ⬜ File navigation — jump-to-file links + per-file progress, in whatever order GitHub returns files (no custom sort). Real "similar files grouped together" ordering is deferred until phase 9's relationship analysis exists to inform it, rather than building a throwaway heuristic now
 5. ⬜ Quick-approve — one-click shortcut for trivial sections (the `isSimple` flag already exists in the data, just not surfaced in the UI yet)
 
 ### Later phases (sequenced, not yet built)
@@ -29,8 +29,8 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 6. Browser extension — icon next to a PR on github.com, links out to the app (thin launcher only, no logic)
 7. Swap local storage for real Supabase persistence + sign-in — state syncs across devices. Per-reviewer by design (see Data model)
 8. GitLab adapter — implements the existing `CodeHostAdapter` interface, no changes elsewhere
-9. AI-assisted filtering / within-diff relationship suggestions — scoped to relationships *within* one diff, not a whole-repo graph. Approach undecided between an LLM call (Gemini, free tier, via one Supabase Edge Function to hold the key) and deterministic parsing (tree-sitter) — see Parked ideas
-10. Private repo support — needs a GitHub App (not OAuth) with per-repo install + a small Edge Function to hold its key
+9. AI-assisted filtering / within-diff relationship suggestions — scoped to relationships *within* one diff, not a whole-repo graph. Approach undecided between an LLM call (Gemini, free tier, via one Supabase Edge Function to hold the key) and deterministic parsing (tree-sitter) — see Parked ideas. If an LLM is used: must be explicit opt-in, clearly disclosed, never on by default — sending someone's code to a third-party LLM is their call to make, not ours to make for them (sharper once private repos are involved). Bring-your-own-key is the likely path for companies who won't accept it going through our own provider relationship. The Edge Function itself also needs abuse/cost rate-limiting once real users exist
+10. Private repo support — needs a GitHub App (not OAuth) with per-repo install + a small Edge Function to hold its key. No code content would be persisted anywhere even then — diffs are fetched live and rendered in the browser; only section metadata (hashes, line numbers, status) goes to Supabase, never the code itself. Real trust barrier regardless: an early, unproven tool likely can't get private-repo trust from security-conscious companies without a track record — start with public repos / friendlier early adopters, not enterprise, on day one
 
 ### Explicitly out of scope for v0
 
