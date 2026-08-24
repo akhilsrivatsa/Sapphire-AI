@@ -1,0 +1,69 @@
+# DiffState — Design Doc
+
+Kept up to date as we build. This is the single source of truth for what/why/how — `PROGRESS.md` tracks day-to-day build status separately.
+
+## Problem
+
+AI coding agents generate code faster than humans can comfortably review it with traditional tooling. A normal GitHub diff doesn't preserve review progress across sessions, doesn't support structured section-level decisions, and doesn't scale well to fast-moving, AI-assisted changes. Reviews get fragmented across multiple sessions; reviewers lose track of what they already decided.
+
+## Solution
+
+A standalone review workspace — its own UI, not a GitHub-page overlay — where a reviewer opens a PR, marks each section of the diff LGTM / Needs changes / Deferred, and has those decisions persist across sessions. Smarter file navigation than flat alphabetical order. A quick-approve path for trivial changes to cut ceremony.
+
+## Target user
+
+Software engineers and tech leads reviewing PRs, especially (eventually) AI-assisted ones — though v0 doesn't yet build AI-context capture; that's a later phase.
+
+## Features
+
+### v0 — status
+
+1. ✅ View a real PR's diff, fetched from GitHub, rendered on the page
+2. ✅ Section-level review actions (LGTM / Needs changes / Deferred)
+3. ✅ Persistence — decisions survive closing/reopening the page (browser local storage for now)
+4. ⬜ File navigation — smarter-than-alphabetical ordering, per-file progress
+5. ⬜ Quick-approve — one-click shortcut for trivial sections (the `isSimple` flag already exists in the data, just not surfaced in the UI yet)
+
+### Later phases (sequenced, not yet built)
+
+6. Browser extension — icon next to a PR on github.com, links out to the app (thin launcher only, no logic)
+7. Swap local storage for real Supabase persistence + sign-in — state syncs across devices. Per-reviewer by design (see Data model)
+8. GitLab adapter — implements the existing `CodeHostAdapter` interface, no changes elsewhere
+9. AI-assisted filtering / within-diff relationship suggestions — scoped to relationships *within* one diff, not a whole-repo graph. Approach undecided between an LLM call (Gemini, free tier, via one Supabase Edge Function to hold the key) and deterministic parsing (tree-sitter) — see Parked ideas
+10. Private repo support — needs a GitHub App (not OAuth) with per-repo install + a small Edge Function to hold its key
+
+### Explicitly out of scope for v0
+
+- AI context capture (pulling suggestion/edit/reasoning out of a coding agent session)
+- Multi-reviewer visibility — each reviewer's decisions stay private to them, decided deliberately
+- Full-repo dependency graph / deep static analysis
+- GitLab, private repos (see phases above — designed for, not built)
+
+## Architecture & tech stack
+
+- **Frontend**: Dart + HTML/CSS (`package:web`, real DOM — not Flutter Web). Chosen for the user's existing fluency with this stack.
+- **Backend**: Supabase (hosted Postgres + REST API + auth) once set up — no custom server. Access control via row-level security, not a trusted middle tier. **Not set up yet** — local storage stands in for persistence until this exists.
+- **Browser extension**: separate codebase, vanilla JS/TS (Manifest V3 requires this — no Dart option). Thin launcher only: detect a PR page, inject one icon, build a link into the app. Not built yet.
+- **Platform adapters**: `CodeHostAdapter` interface (`app/lib/adapters/code_host.dart`) — `GitHubAdapter` is the only implementation. Nothing outside a specific adapter file is allowed to depend on GitHub/GitLab details directly. GitLab later = one new adapter file, nothing else changes.
+- **Diff parsing**: `app/lib/diff.dart` — platform-agnostic, works on any unified diff text regardless of which adapter fetched it, since unified diff is a plain git format, not a GitHub invention.
+- **Auth** (planned, not built): "Sign in with GitHub" requesting zero scopes — proves identity only, grants no repo access. Public repos are read unauthenticated via GitHub's API (works fine, just at a lower rate limit — 60/hr vs. 5000/hr authenticated).
+- **Persistence** (current): browser local storage, per PR (`app/lib/local_storage.dart`). One browser/device only, does not sync.
+
+## Data model
+
+Current in-app shapes (`app/lib/models.dart`): `ReviewStatus` (lgtm / needs_changes / deferred), `DiffChunk` (a parsed block of changed lines, pre-save), `Section` (the saved, reviewable version).
+
+Planned Supabase schema, once set up:
+- `pull_requests`: owner, repo, number, title, url
+- `sections`: pull_request_id, file_path, stable id (hash of file path + normalized chunk text — same chunk gets the same id across reloads, but a later edit to that chunk gets a *new* id, so an edited section is treated as unreviewed rather than silently keeping a stale decision), start/end line, `is_simple`
+- `review_states`: section_id, **reviewer_id**, status, updated_at — row-level security restricts each reviewer to their own rows (`auth.uid() = reviewer_id`). Per-user by design from the start.
+- `ai_contexts` (phase 2, not designed in detail yet): will hold captured AI suggestion/edit/reasoning per section or file
+
+## Parked ideas / open questions
+
+Not scoped or sequenced yet — recorded so they aren't lost, not committed to.
+
+- **Dev mode vs. review mode** — whether/how a PR author's own interaction with the tool differs from a reviewer's (e.g. self-review before requesting review, responding to feedback). Undefined.
+- **Assigned-PRs dashboard** — a home view showing every PR assigned to the signed-in reviewer across repos, instead of only opening a PR you already have a link to. Would need real GitHub identity, and for private repos, real (non-zero-scope) access — pulls that requirement forward from where it's currently planned (phase 10).
+- **VS Code extension** — reviewing code (possibly pre-PR, local/uncommitted changes — ties into "dev mode") from inside the editor. Feasible without a full rewrite: VS Code extensions must be TypeScript/JS, but could embed the already-compiled Dart app in a webview panel. Would need: a real extension shell, a local-git-diff data source instead of (or alongside) the GitHub adapter, a VS Code-storage persistence adapter instead of `localStorage`, and would actually simplify auth (VS Code has built-in GitHub sign-in). Separate track, not started.
+- **DAG / filtering approach** — for feature 9 above, undecided between calling an LLM (Gemini) or using tree-sitter for deterministic, free, per-language parsing. Tree-sitter covers most mainstream languages via per-language grammars but not all; falls back to the existing plain-text diff splitting for anything unsupported.
