@@ -1,0 +1,26 @@
+.diffstate-launch-button {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 9999;
+  background: #1a7f37;
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 999px;
+  font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Helvetica,
+    Arial,
+    sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+.diffstate-launch-button:hover {
+  background: #1a6f30;
+  color: #fff;
+}
