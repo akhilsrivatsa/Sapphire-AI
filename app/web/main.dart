@@ -17,5 +17,5 @@ void main() {
     return;
   }
 
-  loadAndRenderPR(owner: owner, repo: repo, prNumber: prNumber, outputElement: outputElement);
+  ReviewPage(owner: owner, repo: repo, prNumber: prNumber, outputElement: outputElement).load();
 }

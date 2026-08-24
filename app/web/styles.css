@@ -45,3 +45,102 @@ pre.diff span {
 .error {
   color: crimson;
 }
+
+.pr-header {
+  border-bottom: 1px solid #d0d7de;
+  padding-bottom: 12px;
+  margin-bottom: 20px;
+}
+
+.pr-header h1 {
+  font-size: 20px;
+  margin: 0 0 4px;
+}
+
+.pr-number {
+  color: #57606a;
+  font-weight: normal;
+}
+
+.progress {
+  color: #57606a;
+  font-size: 14px;
+  margin: 0;
+}
+
+.file-block {
+  margin-bottom: 28px;
+}
+
+.file-block h2 {
+  font-size: 15px;
+  font-family: ui-monospace, monospace;
+  border-bottom: 1px solid #eaeef2;
+  padding-bottom: 6px;
+}
+
+.file-progress {
+  color: #57606a;
+  font-weight: normal;
+  font-size: 13px;
+}
+
+.section {
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  padding: 10px;
+  margin: 10px 0;
+  position: relative;
+}
+
+.section-resolved {
+  opacity: 0.55;
+}
+
+.simple-badge {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  font-size: 11px;
+  color: #1a7f37;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.section-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.status-btn {
+  font-size: 13px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid #d0d7de;
+  background: #fff;
+  cursor: pointer;
+  color: #24292f;
+}
+
+.status-btn:hover {
+  background: #f6f8fa;
+}
+
+.status-btn.active-lgtm {
+  background: #1a7f37;
+  border-color: #1a7f37;
+  color: #fff;
+}
+
+.status-btn.active-needs_changes {
+  background: #cf222e;
+  border-color: #cf222e;
+  color: #fff;
+}
+
+.status-btn.active-deferred {
+  background: #9a6700;
+  border-color: #9a6700;
+  color: #fff;
+}
