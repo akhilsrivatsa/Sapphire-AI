@@ -8,13 +8,14 @@
 - `app/lib/adapters/code_host.dart` — platform-neutral `CodeHostAdapter` interface + `ChangedFile` shape
 - `app/lib/adapters/github_adapter.dart` — GitHub implementation of that interface (fetches PR files, paginated)
 - `app/lib/supabase_client.dart` — written, but not wired into anything yet (see "Parked" below)
+- `app/lib/review_page.dart` + `app/web/main.dart` — roadmap steps 1–3:
+  - parses `owner`/`repo`/`pr` from the URL, fetches the PR via `GitHubAdapter`, splits into sections via `diff.dart`
+  - renders section-level LGTM / Needs changes / Deferred buttons; progress counts per file and overall
+  - review decisions persist to browser local storage (`app/lib/local_storage.dart`), restored on reload
+- Repo: public, https://github.com/akhilsrivatsa/diffstate. Test PR for manual checks: #1.
 
 ## In flight
-- The actual review page (real `app/web/main.dart` — currently just leftover test code):
-  - parse `owner`/`repo`/`pr` from the URL
-  - fetch PR files (`GitHubAdapter`) → split into chunks (`diff.dart`)
-  - read/write review decisions to **browser local storage** (not Supabase yet — see Parked)
-  - render: file list, section controls (LGTM / Needs changes / Deferred), quick-approve for trivial chunks
+- Roadmap step 4 (file navigation ordering) and step 5 (quick-approve for trivial sections) — not started.
 
 ## Parked (deliberate, not forgotten)
 - **Supabase**: no project created yet. Deferred until local-storage version works — will replace local storage for persistence + add sign-in at that point.
