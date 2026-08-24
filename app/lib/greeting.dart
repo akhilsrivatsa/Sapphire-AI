@@ -2,3 +2,4 @@
 String greet(String name) {
   return 'Hello, $name!';
 }
+// trivial comment-only change
