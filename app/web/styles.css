@@ -144,3 +144,37 @@ pre.diff span {
   border-color: #9a6700;
   color: #fff;
 }
+
+.file-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 20px;
+  padding: 10px 14px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #f6f8fa;
+}
+
+.file-nav a {
+  font-size: 13px;
+  font-family: ui-monospace, monospace;
+  color: #0969da;
+  text-decoration: none;
+}
+
+.file-nav a:hover {
+  text-decoration: underline;
+}
+
+.quick-approve-btn {
+  background: #dafbe1;
+  border-color: #1a7f37;
+  color: #1a7f37;
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.quick-approve-btn:hover {
+  background: #c3f3ce;
+}

@@ -162,6 +162,16 @@ class ReviewPage {
     }
     buffer.writeln('<pre class="diff">${_renderDiffLines(diffText)}</pre>');
     buffer.writeln('<div class="section-actions">');
+    if (section.isSimple && section.status == null) {
+      // One-click shortcut for trivial sections — skips picking through the
+      // three buttons below, which stay available in case someone wants to
+      // mark a trivial section "Needs changes" instead (rare, but possible).
+      buffer.writeln(
+        '<button class="status-btn quick-approve-btn" '
+        'data-section-id="${section.id}" data-status="${ReviewStatus.lgtm.dbValue}">'
+        'Quick approve</button>',
+      );
+    }
     for (final status in ReviewStatus.values) {
       final activeClass = section.status == status ? 'active-${status.dbValue}' : '';
       buffer.writeln(
