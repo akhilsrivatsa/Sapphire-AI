@@ -10,5 +10,38 @@ html, body {
 
 #output {
   padding: 20px;
-  text-align: center;
+  text-align: left;
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+pre.diff {
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  background: #f6f8fa;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  padding: 10px;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+pre.diff span {
+  display: block;
+}
+
+.diff-added {
+  background: #e6ffed;
+}
+
+.diff-removed {
+  background: #ffeef0;
+}
+
+.diff-header {
+  color: #57606a;
+}
+
+.error {
+  color: crimson;
 }
