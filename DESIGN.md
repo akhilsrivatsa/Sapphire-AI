@@ -21,8 +21,10 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 1. ✅ View a real PR's diff, fetched from GitHub, rendered on the page
 2. ✅ Section-level review actions (LGTM / Needs changes / Deferred)
 3. ✅ Persistence — decisions survive closing/reopening the page (browser local storage for now)
-4. ⬜ File navigation — jump-to-file links + per-file progress, in whatever order GitHub returns files (no custom sort). Real "similar files grouped together" ordering is deferred until phase 9's relationship analysis exists to inform it, rather than building a throwaway heuristic now
-5. ⬜ Quick-approve — one-click shortcut for trivial sections (the `isSimple` flag already exists in the data, just not surfaced in the UI yet)
+4. ✅ File navigation — jump-to-file links + per-file progress, in whatever order GitHub returns files (no custom sort). Real "similar files grouped together" ordering is deferred until phase 9's relationship analysis exists to inform it, rather than building a throwaway heuristic now
+5. ✅ Quick-approve — one-click shortcut for trivial sections
+
+**v0 is complete.**
 
 ### Later phases (sequenced, not yet built)
 
@@ -38,6 +40,10 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 - Multi-reviewer visibility — each reviewer's decisions stay private to them, decided deliberately
 - Full-repo dependency graph / deep static analysis
 - GitLab, private repos (see phases above — designed for, not built)
+
+## Process
+
+Feature work goes through a real branch + GitHub PR (not straight to `master`) — started with step 5. Doubles as realistic test data for the app itself, on top of the fixture PR (#1). Docs/process files (this one, `PROGRESS.md`) still commit directly to `master`.
 
 ## Architecture & tech stack
 
