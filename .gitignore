@@ -1,0 +1,3 @@
+# Local, personal Claude Code settings — not shared with the team.
+.claude/settings.local.json
+.mcp.json
