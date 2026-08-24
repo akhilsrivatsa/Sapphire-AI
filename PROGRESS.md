@@ -15,10 +15,12 @@
 - Roadmap step 4: jump-to-file nav list, GitHub's existing file order (no custom sort — deferred, see DESIGN.md), position-based anchor ids. Verified against a 2-file test PR.
 - Roadmap step 5: one-click "Quick approve" button on trivial sections, sets status straight to LGTM. Built on its own branch + real PR (#2) instead of committing straight to master — first use of that workflow; also gives more realistic test data than synthetic fixture files going forward. Verified against a genuinely isolated trivial file (multi-commit edits to an existing file merge into one hunk in GitHub's base→head diff, which isn't trivial — learned this while testing).
 - **v0 complete** — all 5 roadmap steps done.
-- Repo: public, https://github.com/akhilsrivatsa/diffstate. Fixture PR: #1 (multiple test files, not meant to be merged). Real feature PR: #2 (quick-approve, open for review/merge).
+- `extension/` — roadmap step 6, merged (PR #3). Vanilla JS Manifest V3, floating "Review in DiffState" button on GitHub PR pages, links to the app with owner/repo/pr. App URL still hardcoded to `localhost:8080` — needs updating once the app is deployed somewhere real.
+- Repo: public, https://github.com/akhilsrivatsa/diffstate. Fixture PR: #1 (multiple test files, not meant to be merged). PR #2 (quick-approve) and #3 (extension) both merged.
 
 ## In flight
-- Nothing — v0 done. Next: pick a later phase from DESIGN.md (Supabase swap-in, browser extension, GitLab, AI filtering, or private repos).
+- Roadmap step 7 (real Supabase persistence + sign-in) — **blocked on the user**: needs a Supabase project created (supabase.com), with the Project URL + anon key from Project Settings → API.
+- Deployment — app only runs locally via `webdev serve`; the extension's link breaks if that's not running. Deferred until step 7 lands, so app + Supabase deploy together rather than twice.
 
 ## Parked (deliberate, not forgotten)
 - **Supabase**: no project created yet. Deferred until local-storage version works — will replace local storage for persistence + add sign-in at that point.

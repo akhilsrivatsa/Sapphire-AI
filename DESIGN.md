@@ -28,8 +28,8 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 
 ### Later phases (sequenced, not yet built)
 
-6. Browser extension — icon next to a PR on github.com, links out to the app (thin launcher only, no logic)
-7. Swap local storage for real Supabase persistence + sign-in — state syncs across devices. Per-reviewer by design (see Data model)
+6. ✅ Browser extension — floating button on github.com PR pages, links out to the app (thin launcher only, no logic). App URL hardcoded to `localhost:8080` until the app is deployed
+7. Swap local storage for real Supabase persistence + sign-in — state syncs across devices. Per-reviewer by design (see Data model). **Blocked on the user creating a Supabase project.**
 8. GitLab adapter — implements the existing `CodeHostAdapter` interface, no changes elsewhere
 9. AI-assisted filtering / within-diff relationship suggestions — scoped to relationships *within* one diff, not a whole-repo graph. Approach undecided between an LLM call (Gemini, free tier, via one Supabase Edge Function to hold the key) and deterministic parsing (tree-sitter) — see Parked ideas. If an LLM is used: must be explicit opt-in, clearly disclosed, never on by default — sending someone's code to a third-party LLM is their call to make, not ours to make for them (sharper once private repos are involved). Bring-your-own-key is the likely path for companies who won't accept it going through our own provider relationship. The Edge Function itself also needs abuse/cost rate-limiting once real users exist
 10. Private repo support — needs a GitHub App (not OAuth) with per-repo install + a small Edge Function to hold its key. No code content would be persisted anywhere even then — diffs are fetched live and rendered in the browser; only section metadata (hashes, line numbers, status) goes to Supabase, never the code itself. Real trust barrier regardless: an early, unproven tool likely can't get private-repo trust from security-conscious companies without a track record — start with public repos / friendlier early adopters, not enterprise, on day one
