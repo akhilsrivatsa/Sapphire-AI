@@ -3,6 +3,7 @@ import 'package:web/web.dart' as web;
 import 'adapters/code_host.dart';
 import 'adapters/github_adapter.dart';
 import 'diff.dart';
+import 'local_storage.dart';
 import 'models.dart';
 
 /// Sets an element's HTML content. A plain Dart String can't be assigned to
@@ -17,8 +18,10 @@ void _setHtml(web.HTMLElement element, String html) {
 /// them into reviewable sections, and renders the interactive review UI —
 /// including handling clicks on the LGTM/Needs changes/Deferred buttons.
 ///
-/// Nothing is saved anywhere yet — review decisions only live in memory
-/// for as long as the page stays open. Persistence comes later.
+/// Review decisions are saved to browser local storage as they're made, and
+/// restored the next time this same PR is opened (see [local_storage.dart]).
+/// That only survives on this one browser/device — there's no server-side
+/// persistence yet.
 class ReviewPage {
   final String owner;
   final String repo;
@@ -54,6 +57,7 @@ class ReviewPage {
 
     _sections = [];
     _diffTextBySectionId.clear();
+    final savedState = loadReviewState(owner, repo, prNumber);
 
     for (final file in files) {
       if (file.diffText == null) continue; // binary or too-large file, nothing to show
@@ -65,6 +69,7 @@ class ReviewPage {
             startLine: chunk.startLine,
             endLine: chunk.endLine,
             isSimple: chunk.isSimple,
+            status: savedState[chunk.stableId], // null if this section hasn't been reviewed before
           ),
         );
         _diffTextBySectionId[chunk.stableId] = chunk.diffText;
@@ -162,6 +167,7 @@ class ReviewPage {
   void _setStatus(String sectionId, ReviewStatus status) {
     final section = _sections.firstWhere((s) => s.id == sectionId);
     section.status = status;
+    saveSectionStatus(owner, repo, prNumber, sectionId, status);
     _render();
   }
 
