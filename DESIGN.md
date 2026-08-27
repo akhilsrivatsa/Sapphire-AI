@@ -20,7 +20,7 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 
 1. ✅ View a real PR's diff, fetched from GitHub, rendered on the page
 2. ✅ Section-level review actions (LGTM / Needs changes / Deferred)
-3. ✅ Persistence — decisions survive closing/reopening the page (browser local storage for now)
+3. ✅ Persistence — decisions survive closing/reopening the page, and now sync across devices (Supabase, see step 7)
 4. ✅ File navigation — jump-to-file links + per-file progress, in whatever order GitHub returns files (no custom sort). Real "similar files grouped together" ordering is deferred until phase 9's relationship analysis exists to inform it, rather than building a throwaway heuristic now
 5. ✅ Quick-approve — one-click shortcut for trivial sections
 
@@ -29,7 +29,7 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 ### Later phases (sequenced, not yet built)
 
 6. ✅ Browser extension — floating button on github.com PR pages, links out to the app (thin launcher only, no logic). App URL hardcoded to `localhost:8080` until the app is deployed
-7. Swap local storage for real Supabase persistence + sign-in — state syncs across devices. Per-reviewer by design (see Data model). **Blocked on the user creating a Supabase project.**
+7. ✅ Real Supabase persistence + GitHub sign-in (zero scopes) — state syncs across devices. Per-reviewer by design (see Data model). Local storage deleted. See `docs/changes/0004-supabase-persistence.md`
 8. GitLab adapter — implements the existing `CodeHostAdapter` interface, no changes elsewhere
 9. AI-assisted filtering / within-diff relationship suggestions — scoped to relationships *within* one diff, not a whole-repo graph. Approach undecided between an LLM call (Gemini, free tier, via one Supabase Edge Function to hold the key) and deterministic parsing (tree-sitter) — see Parked ideas. If an LLM is used: must be explicit opt-in, clearly disclosed, never on by default — sending someone's code to a third-party LLM is their call to make, not ours to make for them (sharper once private repos are involved). Bring-your-own-key is the likely path for companies who won't accept it going through our own provider relationship. The Edge Function itself also needs abuse/cost rate-limiting once real users exist
 10. Private repo support — needs a GitHub App (not OAuth) with per-repo install + a small Edge Function to hold its key. No code content would be persisted anywhere even then — diffs are fetched live and rendered in the browser; only section metadata (hashes, line numbers, status) goes to Supabase, never the code itself. Real trust barrier regardless: an early, unproven tool likely can't get private-repo trust from security-conscious companies without a track record — start with public repos / friendlier early adopters, not enterprise, on day one
@@ -43,23 +43,23 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 
 ## Process
 
-Feature work goes through a real branch + GitHub PR (not straight to `master`) — started with step 5. Doubles as realistic test data for the app itself, on top of the fixture PR (#1). Docs/process files (this one, `PROGRESS.md`) still commit directly to `master`.
+Feature work goes through a real branch + GitHub PR (not straight to `master`) — started with step 5. Doubles as realistic test data for the app itself, on top of the fixture PR (#1). Before asking to merge a feature PR, write a plain-language explainer to `docs/changes/NNNN-short-name.md` on that same branch (what changed, why, how it fits together, what was actually tested) — so review isn't blind. Docs/process files (this one, `PROGRESS.md`, `CLAUDE.md`) still commit directly to `master`.
 
 ## Architecture & tech stack
 
 - **Frontend**: Dart + HTML/CSS (`package:web`, real DOM — not Flutter Web). Chosen for the user's existing fluency with this stack.
-- **Backend**: Supabase (hosted Postgres + REST API + auth) once set up — no custom server. Access control via row-level security, not a trusted middle tier. **Not set up yet** — local storage stands in for persistence until this exists.
-- **Browser extension**: separate codebase, vanilla JS/TS (Manifest V3 requires this — no Dart option). Thin launcher only: detect a PR page, inject one icon, build a link into the app. Not built yet.
+- **Backend**: Supabase (hosted Postgres + REST API + auth). No custom server. Access control via row-level security, not a trusted middle tier.
+- **Browser extension**: separate codebase, vanilla JS/TS (Manifest V3 requires this — no Dart option). Thin launcher only: detect a PR page, inject one icon, build a link into the app.
 - **Platform adapters**: `CodeHostAdapter` interface (`app/lib/adapters/code_host.dart`) — `GitHubAdapter` is the only implementation. Nothing outside a specific adapter file is allowed to depend on GitHub/GitLab details directly. GitLab later = one new adapter file, nothing else changes.
 - **Diff parsing**: `app/lib/diff.dart` — platform-agnostic, works on any unified diff text regardless of which adapter fetched it, since unified diff is a plain git format, not a GitHub invention.
-- **Auth** (planned, not built): "Sign in with GitHub" requesting zero scopes — proves identity only, grants no repo access. Public repos are read unauthenticated via GitHub's API (works fine, just at a lower rate limit — 60/hr vs. 5000/hr authenticated).
-- **Persistence** (current): browser local storage, per PR (`app/lib/local_storage.dart`). One browser/device only, does not sync.
+- **Auth**: "Sign in with GitHub" requesting zero scopes — proves identity only, grants no repo access. Public repos are read unauthenticated via GitHub's API (works fine, just at a lower rate limit — 60/hr vs. 5000/hr authenticated).
+- **Persistence**: Supabase, per reviewer (`app/lib/persistence.dart`, `app/lib/auth.dart`). Syncs across devices — see `docs/changes/0004-supabase-persistence.md` for the full writeup.
 
 ## Data model
 
-Current in-app shapes (`app/lib/models.dart`): `ReviewStatus` (lgtm / needs_changes / deferred), `DiffChunk` (a parsed block of changed lines, pre-save), `Section` (the saved, reviewable version).
+In-app shapes (`app/lib/models.dart`): `ReviewStatus` (lgtm / needs_changes / deferred), `DiffChunk` (a parsed block of changed lines, pre-save), `Section` (the saved, reviewable version).
 
-Planned Supabase schema, once set up:
+Supabase schema (`supabase/migrations/0001_init.sql`):
 - `pull_requests`: owner, repo, number, title, url
 - `sections`: pull_request_id, file_path, stable id (hash of file path + normalized chunk text — same chunk gets the same id across reloads, but a later edit to that chunk gets a *new* id, so an edited section is treated as unreviewed rather than silently keeping a stale decision), start/end line, `is_simple`
 - `review_states`: section_id, **reviewer_id**, status, updated_at — row-level security restricts each reviewer to their own rows (`auth.uid() = reviewer_id`). Per-user by design from the start.
