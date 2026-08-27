@@ -2,9 +2,11 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 import 'adapters/code_host.dart';
 import 'adapters/github_adapter.dart';
+import 'auth.dart';
 import 'diff.dart';
-import 'local_storage.dart';
 import 'models.dart';
+import 'persistence.dart';
+import 'supabase_client.dart';
 
 /// Sets an element's HTML content. A plain Dart String can't be assigned to
 /// `innerHTML` directly — the browser API requires the JS interop wrapper,
@@ -18,10 +20,10 @@ void _setHtml(web.HTMLElement element, String html) {
 /// them into reviewable sections, and renders the interactive review UI —
 /// including handling clicks on the LGTM/Needs changes/Deferred buttons.
 ///
-/// Review decisions are saved to browser local storage as they're made, and
-/// restored the next time this same PR is opened (see [local_storage.dart]).
-/// That only survives on this one browser/device — there's no server-side
-/// persistence yet.
+/// Requires signing in with GitHub first (identity only — no repo access
+/// is granted). Review decisions are saved to Supabase as they're made,
+/// tagged to whoever's signed in, and restored the next time this same PR
+/// is opened, on any device.
 class ReviewPage {
   final String owner;
   final String repo;
@@ -43,8 +45,24 @@ class ReviewPage {
     required this.outputElement,
   });
 
-  /// Fetches the PR, builds the section list, and renders the page.
+  /// Handles a returning sign-in redirect if there is one, then either
+  /// shows a sign-in prompt or loads the PR, builds the section list, and
+  /// renders the page.
   Future<void> load() async {
+    _setHtml(outputElement, '<p>Loading…</p>');
+
+    try {
+      await handleAuthRedirect();
+    } catch (e) {
+      _setHtml(outputElement, '<p class="error">Sign-in failed: $e</p>');
+      return;
+    }
+
+    if (supabase.auth.currentSession == null) {
+      _renderSignInPrompt();
+      return;
+    }
+
     _setHtml(outputElement, '<p>Loading $owner/$repo #$prNumber…</p>');
 
     final List<ChangedFile> files;
@@ -55,33 +73,62 @@ class ReviewPage {
       return;
     }
 
-    _sections = [];
-    _diffTextBySectionId.clear();
-    final savedState = loadReviewState(owner, repo, prNumber);
-
+    final chunksByStableId = <String, DiffChunk>{};
     for (final file in files) {
       if (file.diffText == null) continue; // binary or too-large file, nothing to show
       for (final chunk in splitDiffIntoChunks(file.path, file.diffText!)) {
-        _sections.add(
-          Section(
-            id: chunk.stableId,
-            filePath: chunk.filePath,
-            startLine: chunk.startLine,
-            endLine: chunk.endLine,
-            isSimple: chunk.isSimple,
-            status: savedState[chunk.stableId], // null if this section hasn't been reviewed before
-          ),
-        );
-        _diffTextBySectionId[chunk.stableId] = chunk.diffText;
+        chunksByStableId[chunk.stableId] = chunk;
       }
     }
 
-    if (_sections.isEmpty) {
+    if (chunksByStableId.isEmpty) {
       _setHtml(outputElement, '<p>No reviewable sections found.</p>');
       return;
     }
 
+    final pullRequestId = await upsertPullRequest(owner: owner, repo: repo, number: prNumber);
+    final sectionIdByStableId = await upsertSections(
+      pullRequestId: pullRequestId,
+      chunks: chunksByStableId.values.toList(),
+    );
+    final savedState = await loadReviewStates(sectionIds: sectionIdByStableId.values.toList());
+
+    _sections = [];
+    _diffTextBySectionId.clear();
+    for (final entry in chunksByStableId.entries) {
+      final chunk = entry.value;
+      final sectionId = sectionIdByStableId[entry.key]!;
+      _sections.add(
+        Section(
+          id: sectionId,
+          filePath: chunk.filePath,
+          startLine: chunk.startLine,
+          endLine: chunk.endLine,
+          isSimple: chunk.isSimple,
+          status: savedState[sectionId], // null if this section hasn't been reviewed before
+        ),
+      );
+      _diffTextBySectionId[sectionId] = chunk.diffText;
+    }
+
     _render();
+  }
+
+  void _renderSignInPrompt() {
+    _setHtml(
+      outputElement,
+      '<div class="sign-in-prompt">'
+      '<p>Sign in with GitHub to review $owner/$repo #$prNumber.</p>'
+      '<button id="sign-in-btn">Sign in with GitHub</button>'
+      '</div>',
+    );
+    final button = outputElement.querySelector('#sign-in-btn') as web.HTMLButtonElement;
+    button.addEventListener(
+      'click',
+      ((web.Event _) {
+        signInWithGitHub();
+      }).toJS,
+    );
   }
 
   /// Rebuilds the entire page from the current in-memory section state.
@@ -207,8 +254,15 @@ class ReviewPage {
   void _setStatus(String sectionId, ReviewStatus status) {
     final section = _sections.firstWhere((s) => s.id == sectionId);
     section.status = status;
-    saveSectionStatus(owner, repo, prNumber, sectionId, status);
-    _render();
+    _render(); // update the UI immediately, don't wait on the network round-trip
+
+    // Fire-and-forget: if this fails, the click still looks like it worked
+    // locally, but the decision won't have actually been saved. Acceptable
+    // for now — a real error-reporting path can come later if this proves
+    // to be a real problem.
+    saveSectionStatus(sectionId: sectionId, status: status).catchError((e) {
+      web.console.error('Failed to save review status: $e'.toJS);
+    });
   }
 
   /// Wraps each line of a diff in a span so added/removed lines can be
