@@ -1,23 +1,23 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 
 :root {
-  --bg: #0a0a0f;
-  --bg-sidebar: #0d0d13;
-  --bg-card: #15151d;
-  --bg-card-hover: #1a1a24;
-  --border: #24242f;
-  --border-light: #2c2c39;
-  --text: #e8e8ed;
-  --text-muted: #8f8fa3;
-  --text-faint: #5c5c6e;
-  --accent: #8b7cf6;
-  --accent-dim: rgba(139, 124, 246, 0.15);
-  --success: #3fb950;
-  --success-dim: rgba(63, 185, 80, 0.14);
-  --danger: #f85149;
-  --danger-dim: rgba(248, 81, 73, 0.14);
-  --warning: #d29922;
-  --warning-dim: rgba(210, 153, 34, 0.14);
+  --bg: #ffffff;
+  --bg-sidebar: #f6f6f9;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f0f0f5;
+  --border: #e3e3ea;
+  --border-light: #d5d5e0;
+  --text: #1a1a24;
+  --text-muted: #5c5c6e;
+  --text-faint: #8f8fa3;
+  --accent: #6d4fe0;
+  --accent-dim: rgba(109, 79, 224, 0.1);
+  --success: #1a7f37;
+  --success-dim: rgba(26, 127, 55, 0.1);
+  --danger: #cf222e;
+  --danger-dim: rgba(207, 34, 46, 0.09);
+  --warning: #9a6700;
+  --warning-dim: rgba(154, 103, 0, 0.1);
   --radius: 8px;
   --radius-sm: 6px;
 }
@@ -373,12 +373,12 @@ pre.diff span {
 
 .diff-added {
   background: var(--success-dim);
-  color: #b8e6bd;
+  color: #0f5d24;
 }
 
 .diff-removed {
   background: var(--danger-dim);
-  color: #f5b8b4;
+  color: #82151d;
 }
 
 .diff-header {
