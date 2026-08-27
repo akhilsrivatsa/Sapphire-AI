@@ -20,6 +20,18 @@
   --warning-dim: rgba(154, 103, 0, 0.1);
   --radius: 8px;
   --radius-sm: 6px;
+
+  /* The diff/code panel is always dark, like an IDE editor pane, regardless
+     of the light page theme around it -- code needs its own dedicated
+     "viewport" to actually stand out instead of blending into the page. */
+  --code-bg: #1a1a24;
+  --code-border: #2c2c39;
+  --code-text: #c9c9d6;
+  --code-text-faint: #6e6e82;
+  --code-added-bg: rgba(63, 185, 80, 0.18);
+  --code-added-text: #7ee2a8;
+  --code-removed-bg: rgba(248, 81, 73, 0.18);
+  --code-removed-text: #f5a8a3;
 }
 
 * {
@@ -326,8 +338,13 @@ html, body {
     border-color 0.2s ease;
 }
 
-.section-resolved {
-  opacity: 0.5;
+/* Dim only the code panel itself, not the whole card -- opacity on the
+   whole section washed the dark code panel out to gray mush against the
+   light page background, which made resolved sections *harder* to read,
+   not just quieter. Buttons/border stay crisp so they're still easy to
+   read and click. */
+.section-resolved pre.diff {
+  opacity: 0.85;
 }
 
 .section-status-lgtm {
@@ -357,8 +374,8 @@ pre.diff {
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 12.5px;
   line-height: 1.6;
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
   border-radius: var(--radius-sm);
   padding: 10px 0;
   overflow-x: auto;
@@ -372,21 +389,21 @@ pre.diff span {
 }
 
 .diff-added {
-  background: var(--success-dim);
-  color: #0f5d24;
+  background: var(--code-added-bg);
+  color: var(--code-added-text);
 }
 
 .diff-removed {
-  background: var(--danger-dim);
-  color: #82151d;
+  background: var(--code-removed-bg);
+  color: var(--code-removed-text);
 }
 
 .diff-header {
-  color: var(--text-faint);
+  color: var(--code-text-faint);
 }
 
 .diff-context {
-  color: var(--text-muted);
+  color: var(--code-text);
 }
 
 .section-actions {
