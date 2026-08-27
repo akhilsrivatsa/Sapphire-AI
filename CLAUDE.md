@@ -9,6 +9,7 @@
 - No jargon in code (names, comments) — plain English over git/domain terms (e.g. `DiffChunk` not `Hunk`).
 - Document what each function does — clear doc comments, not just relying on naming.
 - Narrate what you're about to write before writing it, especially for anything more than a small edit.
+- Before asking to merge a feature PR, write a plain-language explainer doc (what changed, why, how it fits together, what was actually tested) to `docs/changes/NNNN-short-name.md`, committed on that same PR branch — so review isn't blind.
 
 ## Project
 
