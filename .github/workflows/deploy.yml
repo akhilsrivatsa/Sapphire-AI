@@ -1,0 +1,52 @@
+name: Deploy app to GitHub Pages
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "app/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - run: dart pub get
+      - run: dart pub global activate webdev
+      - run: |
+          export PATH="$HOME/.pub-cache/bin:$PATH"
+          webdev build --release
+      # Only the files actually needed to run the app — build_web_compilers
+      # also copies unrelated dev-tooling package assets into build/ that
+      # the deployed app never uses.
+      - run: |
+          mkdir -p dist
+          cp build/index.html build/main.dart.js build/styles.css dist/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: app/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

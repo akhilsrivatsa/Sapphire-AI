@@ -3,8 +3,7 @@
 // here — no auth, no data fetching, just detecting a PR page and
 // building a link.
 (function () {
-  // TODO: point this at the deployed app once one exists.
-  const APP_URL = 'http://localhost:8080';
+  const APP_URL = 'https://akhilsrivatsa.github.io/diffstate';
 
   function parsePrFromUrl() {
     const match = location.pathname.match(/^\/([^/]+)\/([^/]+)\/pull\/(\d+)/);
