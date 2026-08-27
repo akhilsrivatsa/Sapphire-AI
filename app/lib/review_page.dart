@@ -348,20 +348,43 @@ class ReviewPage {
 
   /// Wraps each line of a diff in a span so added/removed lines can be
   /// colored differently in CSS.
+  /// Groups consecutive lines of the same kind (added/removed/header/
+  /// context) into a single block sharing one background, instead of
+  /// giving every individual line its own separate colored block — the
+  /// latter reads as a stack of stripes with visible seams between them,
+  /// rather than one contiguous highlighted region, when several
+  /// added/removed lines are next to each other.
   String _renderDiffLines(String diffText) {
-    return diffText
-        .split('\n')
-        .map((line) {
-          final cssClass = line.startsWith('+')
-              ? 'diff-added'
-              : line.startsWith('-')
-              ? 'diff-removed'
-              : line.startsWith('@@')
-              ? 'diff-header'
-              : 'diff-context';
-          return '<span class="$cssClass">${_escapeHtml(line)}</span>';
-        })
-        .join('\n');
+    final buffer = StringBuffer();
+    String? currentClass;
+    final currentGroup = <String>[];
+
+    void flushGroup() {
+      if (currentClass == null || currentGroup.isEmpty) return;
+      buffer.write('<div class="$currentClass">');
+      buffer.write(currentGroup.map(_escapeHtml).join('\n'));
+      buffer.write('</div>');
+    }
+
+    for (final line in diffText.split('\n')) {
+      final cssClass = line.startsWith('+')
+          ? 'diff-added'
+          : line.startsWith('-')
+          ? 'diff-removed'
+          : line.startsWith('@@')
+          ? 'diff-header'
+          : 'diff-context';
+
+      if (cssClass != currentClass) {
+        flushGroup();
+        currentClass = cssClass;
+        currentGroup.clear();
+      }
+      currentGroup.add(line);
+    }
+    flushGroup();
+
+    return buffer.toString();
   }
 
   String _escapeHtml(String text) =>

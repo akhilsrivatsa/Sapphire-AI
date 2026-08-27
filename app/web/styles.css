@@ -28,9 +28,12 @@
   --code-border: #2c2c39;
   --code-text: #c9c9d6;
   --code-text-faint: #6e6e82;
-  --code-added-bg: rgba(63, 185, 80, 0.18);
+  /* Solid colors, not a translucent tint over --code-bg -- a low-opacity
+     overlay read as a muddy/streaky wash rather than clean diff coloring.
+     Values modeled on GitHub's own dark-mode diff colors. */
+  --code-added-bg: #1c3829;
   --code-added-text: #7ee2a8;
-  --code-removed-bg: rgba(248, 81, 73, 0.18);
+  --code-removed-bg: #3d1e20;
   --code-removed-text: #f5a8a3;
 }
 
@@ -383,9 +386,13 @@ pre.diff {
   margin: 0;
 }
 
-pre.diff span {
+/* Each of these wraps a run of one or more consecutive same-kind lines,
+   not a single line -- that's what makes several added/removed lines in a
+   row read as one contiguous block instead of individually-outlined
+   stripes. */
+pre.diff div {
   display: block;
-  padding: 0 12px;
+  padding: 2px 12px;
 }
 
 .diff-added {
