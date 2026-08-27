@@ -86,12 +86,20 @@ class ReviewPage {
       return;
     }
 
-    final pullRequestId = await upsertPullRequest(owner: owner, repo: repo, number: prNumber);
-    final sectionIdByStableId = await upsertSections(
-      pullRequestId: pullRequestId,
-      chunks: chunksByStableId.values.toList(),
-    );
-    final savedState = await loadReviewStates(sectionIds: sectionIdByStableId.values.toList());
+    final String pullRequestId;
+    final Map<String, String> sectionIdByStableId;
+    final Map<String, ReviewStatus> savedState;
+    try {
+      pullRequestId = await upsertPullRequest(owner: owner, repo: repo, number: prNumber);
+      sectionIdByStableId = await upsertSections(
+        pullRequestId: pullRequestId,
+        chunks: chunksByStableId.values.toList(),
+      );
+      savedState = await loadReviewStates(sectionIds: sectionIdByStableId.values.toList());
+    } catch (e) {
+      _setHtml(outputElement, '<p class="error">Failed to load review state: $e</p>');
+      return;
+    }
 
     _sections = [];
     _diffTextBySectionId.clear();
