@@ -185,7 +185,7 @@ class ReviewPage {
     buffer.writeln(
       '<div class="pr-progress-bar"><div class="pr-progress-fill" style="width: $progressPercent%"></div></div>',
     );
-    buffer.writeln('<div class="pr-progress-text">$resolvedCount of ${_sections.length} reviewed</div>');
+    buffer.writeln('<div class="pr-progress-text">${_progressBadge(_sections)}</div>');
     buffer.writeln('</div>');
     buffer.writeln(_renderFileNav(filePaths));
     buffer.writeln('</aside>');
@@ -204,7 +204,6 @@ class ReviewPage {
     for (final folder in filesByFolder.keys) {
       final folderFilePaths = filesByFolder[folder]!;
       final folderSections = _sections.where((s) => folderFilePaths.contains(s.filePath)).toList();
-      final folderResolved = folderSections.where((s) => s.status != null).length;
       final collapsed = _collapsedGroups.contains(folder);
 
       buffer.writeln('<div class="folder-group">');
@@ -212,7 +211,7 @@ class ReviewPage {
         '<button class="folder-group-header" data-group="${_escapeHtml(folder)}">'
         '<span class="folder-group-chevron">${collapsed ? '▸' : '▾'}</span>'
         '<span class="folder-group-path">${_escapeHtml(folder)}</span>'
-        '<span class="folder-group-progress">$folderResolved/${folderSections.length}</span>'
+        '${_progressBadge(folderSections)}'
         '</button>',
       );
       buffer.writeln('<div class="folder-group-body${collapsed ? ' folder-group-body-collapsed' : ''}">');
@@ -220,12 +219,11 @@ class ReviewPage {
       for (final filePath in folderFilePaths) {
         final i = filePaths.indexOf(filePath);
         final fileSections = _sections.where((s) => s.filePath == filePath).toList();
-        final fileResolved = fileSections.where((s) => s.status != null).length;
 
         buffer.writeln('<section class="file-block" id="${_fileAnchorId(i)}">');
         buffer.writeln(
           '<div class="file-block-header">${_escapeHtml(filePath)} '
-          '<span class="file-progress">$fileResolved/${fileSections.length}</span></div>',
+          '${_progressBadge(fileSections)}</div>',
         );
         for (final section in fileSections) {
           buffer.write(_renderSection(section));
@@ -243,6 +241,36 @@ class ReviewPage {
     _setHtml(outputElement, buffer.toString());
     _attachButtonListeners();
     _attachGroupToggleListeners();
+  }
+
+  /// Builds a small colored badge summarizing a group of sections: green
+  /// "Done" once every one of them has a decision, red "N left" if any of
+  /// them is marked Needs changes (surfaces above plain "still pending",
+  /// since it means someone flagged an actual problem), otherwise a
+  /// neutral "N left". Used for the overall PR progress, each folder
+  /// group, and each individual file — same colors/wording everywhere
+  /// progress shows up, so "red always means something needs attention"
+  /// holds throughout the page.
+  String _progressBadge(List<Section> sections) {
+    final total = sections.length;
+    final left = sections.where((s) => s.status == null).length;
+    final hasNeedsChanges = sections.any((s) => s.status == ReviewStatus.needsChanges);
+
+    final String stateClass;
+    final String label;
+    if (hasNeedsChanges) {
+      stateClass = 'progress-badge-attention';
+      label = '$left left';
+    } else if (left == 0) {
+      stateClass = 'progress-badge-done';
+      label = 'Done';
+    } else {
+      stateClass = 'progress-badge-pending';
+      label = '$left left';
+    }
+
+    return '<span class="progress-badge $stateClass">$label</span> '
+        '<span class="progress-count">$total total</span>';
   }
 
   /// The folder a file lives in, used to group related files together —
@@ -313,11 +341,17 @@ class ReviewPage {
           ? 'file-nav-dot-done'
           : '';
 
+      final left = fileSections.length - fileResolved;
+      final itemModifier = hasNeedsChanges
+          ? ' file-nav-item-attention'
+          : allResolved
+          ? ' file-nav-item-done'
+          : '';
       buffer.writeln(
-        '<a href="#${_fileAnchorId(i)}" class="file-nav-item${allResolved ? ' file-nav-item-done' : ''}">'
+        '<a href="#${_fileAnchorId(i)}" class="file-nav-item$itemModifier">'
         '<span class="file-nav-dot $dotClass"></span>'
         '<span class="file-nav-name">${_escapeHtml(filePath)}</span>'
-        '<span class="file-nav-progress">$fileResolved/${fileSections.length}</span>'
+        '<span class="file-nav-progress">${allResolved ? 'Done' : '$left left'}</span>'
         '</a>',
       );
     }
