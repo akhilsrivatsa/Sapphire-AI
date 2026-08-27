@@ -49,12 +49,12 @@ class ReviewPage {
   /// shows a sign-in prompt or loads the PR, builds the section list, and
   /// renders the page.
   Future<void> load() async {
-    _setHtml(outputElement, '<p>Loading…</p>');
+    _renderCentered('<div class="spinner"></div>');
 
     try {
       await handleAuthRedirect();
     } catch (e) {
-      _setHtml(outputElement, '<p class="error">Sign-in failed: $e</p>');
+      _renderCentered('<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>');
       return;
     }
 
@@ -63,13 +63,13 @@ class ReviewPage {
       return;
     }
 
-    _setHtml(outputElement, '<p>Loading $owner/$repo #$prNumber…</p>');
+    _renderCentered('<div class="spinner"></div><p>Loading ${_escapeHtml('$owner/$repo')} #$prNumber…</p>');
 
     final List<ChangedFile> files;
     try {
       files = await GitHubAdapter().fetchPullRequestFiles(owner, repo, prNumber);
     } catch (e) {
-      _setHtml(outputElement, '<p class="error">Failed to load PR: $e</p>');
+      _renderCentered('<p class="error">Failed to load PR: ${_escapeHtml(e.toString())}</p>');
       return;
     }
 
@@ -82,7 +82,7 @@ class ReviewPage {
     }
 
     if (chunksByStableId.isEmpty) {
-      _setHtml(outputElement, '<p>No reviewable sections found.</p>');
+      _renderCentered('<p>No reviewable sections found.</p>');
       return;
     }
 
@@ -97,7 +97,7 @@ class ReviewPage {
       );
       savedState = await loadReviewStates(sectionIds: sectionIdByStableId.values.toList());
     } catch (e) {
-      _setHtml(outputElement, '<p class="error">Failed to load review state: $e</p>');
+      _renderCentered('<p class="error">Failed to load review state: ${_escapeHtml(e.toString())}</p>');
       return;
     }
 
@@ -122,12 +122,22 @@ class ReviewPage {
     _render();
   }
 
+  /// Shows a centered, full-page message — used for loading/error states
+  /// that happen before there's a real PR to show.
+  void _renderCentered(String innerHtml) {
+    _setHtml(outputElement, '<div class="centered-screen">$innerHtml</div>');
+  }
+
   void _renderSignInPrompt() {
     _setHtml(
       outputElement,
-      '<div class="sign-in-prompt">'
-      '<p>Sign in with GitHub to review $owner/$repo #$prNumber.</p>'
+      '<div class="centered-screen">'
+      '<div class="sign-in-card">'
+      '<div class="brand-mark brand-mark-lg">◆</div>'
+      '<h1>DiffState</h1>'
+      '<p>Sign in with GitHub to review ${_escapeHtml('$owner/$repo')} <span class="pr-number">#$prNumber</span></p>'
       '<button id="sign-in-btn">Sign in with GitHub</button>'
+      '</div>'
       '</div>',
     );
     final button = outputElement.querySelector('#sign-in-btn') as web.HTMLButtonElement;
@@ -143,6 +153,12 @@ class ReviewPage {
   /// Simple full re-render on every change — fine at this scale, and
   /// avoids fiddly targeted-DOM-update bugs while the UI is still taking
   /// shape.
+  ///
+  /// Layout is a persistent sidebar (branding, PR progress, file list) next
+  /// to a scrolling main panel (the actual diff/review content) — the
+  /// sidebar never scrolls out of view, unlike the old links-only strip at
+  /// the top of the page, which is the whole point: it should always be
+  /// obvious there are other files and always be one click to reach them.
   void _render() {
     final filePaths = <String>[];
     for (final section in _sections) {
@@ -150,15 +166,25 @@ class ReviewPage {
     }
 
     final resolvedCount = _sections.where((s) => s.status != null).length;
+    final progressPercent = _sections.isEmpty ? 0 : (resolvedCount / _sections.length * 100).round();
 
     final buffer = StringBuffer();
-    buffer.writeln('<div class="pr-header">');
-    buffer.writeln('<h1>${_escapeHtml('$owner/$repo')} <span class="pr-number">#$prNumber</span></h1>');
-    buffer.writeln('<p class="progress">$resolvedCount of ${_sections.length} sections reviewed</p>');
+    buffer.writeln('<div class="app-shell">');
+
+    buffer.writeln('<aside class="sidebar">');
+    buffer.writeln('<div class="sidebar-brand"><span class="brand-mark">◆</span>DiffState</div>');
+    buffer.writeln('<div class="sidebar-pr">');
+    buffer.writeln('<div class="pr-repo">${_escapeHtml('$owner/$repo')}</div>');
+    buffer.writeln('<div class="pr-number">#$prNumber</div>');
+    buffer.writeln(
+      '<div class="pr-progress-bar"><div class="pr-progress-fill" style="width: $progressPercent%"></div></div>',
+    );
+    buffer.writeln('<div class="pr-progress-text">$resolvedCount of ${_sections.length} reviewed</div>');
     buffer.writeln('</div>');
-
     buffer.writeln(_renderFileNav(filePaths));
+    buffer.writeln('</aside>');
 
+    buffer.writeln('<main class="main-content">');
     for (var i = 0; i < filePaths.length; i++) {
       final filePath = filePaths[i];
       final fileSections = _sections.where((s) => s.filePath == filePath).toList();
@@ -166,14 +192,17 @@ class ReviewPage {
 
       buffer.writeln('<section class="file-block" id="${_fileAnchorId(i)}">');
       buffer.writeln(
-        '<h2>${_escapeHtml(filePath)} '
-        '<span class="file-progress">$fileResolved/${fileSections.length}</span></h2>',
+        '<div class="file-block-header">${_escapeHtml(filePath)} '
+        '<span class="file-progress">$fileResolved/${fileSections.length}</span></div>',
       );
       for (final section in fileSections) {
         buffer.write(_renderSection(section));
       }
       buffer.writeln('</section>');
     }
+    buffer.writeln('</main>');
+
+    buffer.writeln('</div>');
 
     _setHtml(outputElement, buffer.toString());
     _attachButtonListeners();
@@ -185,10 +214,10 @@ class ReviewPage {
   /// need extra escaping to be a valid HTML id.
   String _fileAnchorId(int index) => 'file-$index';
 
-  /// Renders the list of changed files as jump links — in whichever order
-  /// GitHub returned them (no sorting yet, see DESIGN.md). Plain anchor
-  /// links, so clicking one just uses the browser's native in-page
-  /// jump — no click handling needed in Dart for this part.
+  /// Renders the list of changed files as jump links, in the sidebar — in
+  /// whichever order GitHub returned them (no sorting yet, see DESIGN.md).
+  /// Plain anchor links, so clicking one just uses the browser's native
+  /// in-page jump — no click handling needed in Dart for this part.
   String _renderFileNav(List<String> filePaths) {
     final buffer = StringBuffer();
     buffer.writeln('<nav class="file-nav">');
@@ -196,10 +225,14 @@ class ReviewPage {
       final filePath = filePaths[i];
       final fileSections = _sections.where((s) => s.filePath == filePath).toList();
       final fileResolved = fileSections.where((s) => s.status != null).length;
+      final allResolved = fileResolved == fileSections.length;
 
       buffer.writeln(
-        '<a href="#${_fileAnchorId(i)}">${_escapeHtml(filePath)} '
-        '<span class="file-progress">$fileResolved/${fileSections.length}</span></a>',
+        '<a href="#${_fileAnchorId(i)}" class="file-nav-item${allResolved ? ' file-nav-item-done' : ''}">'
+        '<span class="file-nav-dot"></span>'
+        '<span class="file-nav-name">${_escapeHtml(filePath)}</span>'
+        '<span class="file-nav-progress">$fileResolved/${fileSections.length}</span>'
+        '</a>',
       );
     }
     buffer.writeln('</nav>');
@@ -209,9 +242,10 @@ class ReviewPage {
   String _renderSection(Section section) {
     final diffText = _diffTextBySectionId[section.id] ?? '';
     final resolvedClass = section.status != null ? 'section-resolved' : '';
+    final statusClass = section.status != null ? 'section-status-${section.status!.dbValue}' : '';
 
     final buffer = StringBuffer();
-    buffer.writeln('<div class="section $resolvedClass">');
+    buffer.writeln('<div class="section $resolvedClass $statusClass">');
     if (section.isSimple) {
       buffer.writeln('<span class="simple-badge">quick</span>');
     }
@@ -224,7 +258,7 @@ class ReviewPage {
       buffer.writeln(
         '<button class="status-btn quick-approve-btn" '
         'data-section-id="${section.id}" data-status="${ReviewStatus.lgtm.dbValue}">'
-        'Quick approve</button>',
+        '⚡ Quick approve</button>',
       );
     }
     for (final status in ReviewStatus.values) {
