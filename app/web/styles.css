@@ -154,19 +154,39 @@ html, body {
   padding: 0 8px 16px;
 }
 
+.file-nav-group-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+  padding: 16px 12px 6px;
+}
+
+.file-nav-group-label:first-child {
+  padding-top: 4px;
+}
+
 .file-nav-item {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
   border-radius: var(--radius-sm);
+  border-left: 2px solid transparent;
   text-decoration: none;
   color: var(--text);
   font-size: 12.5px;
+  transition: all 0.12s ease;
 }
 
 .file-nav-item:hover {
-  background: var(--bg-card-hover);
+  background: var(--accent-dim);
+  border-left-color: var(--accent);
+}
+
+.file-nav-item:hover .file-nav-name {
+  color: var(--text);
 }
 
 .file-nav-dot {
@@ -177,8 +197,13 @@ html, body {
   flex-shrink: 0;
 }
 
-.file-nav-item-done .file-nav-dot {
+.file-nav-dot-done {
   background: var(--success);
+}
+
+.file-nav-dot-attention {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-dim);
 }
 
 .file-nav-name {

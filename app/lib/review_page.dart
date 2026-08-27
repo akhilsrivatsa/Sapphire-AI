@@ -215,28 +215,67 @@ class ReviewPage {
   String _fileAnchorId(int index) => 'file-$index';
 
   /// Renders the list of changed files as jump links, in the sidebar — in
-  /// whichever order GitHub returned them (no sorting yet, see DESIGN.md).
-  /// Plain anchor links, so clicking one just uses the browser's native
-  /// in-page jump — no click handling needed in Dart for this part.
+  /// whichever order GitHub returned them within each group (no sorting
+  /// beyond grouping — see DESIGN.md). Plain anchor links, so clicking one
+  /// just uses the browser's native in-page jump — no click handling
+  /// needed in Dart for this part.
+  ///
+  /// Grouped into three sections so it's obvious at a glance what needs
+  /// attention: a file with any "Needs changes" section always surfaces
+  /// first, regardless of how much of it is otherwise done.
   String _renderFileNav(List<String> filePaths) {
+    final needsAttention = <int>[];
+    final pending = <int>[];
+    final reviewed = <int>[];
+
+    for (var i = 0; i < filePaths.length; i++) {
+      final fileSections = _sections.where((s) => s.filePath == filePaths[i]).toList();
+      final hasNeedsChanges = fileSections.any((s) => s.status == ReviewStatus.needsChanges);
+      final allReviewed = fileSections.every((s) => s.status != null);
+
+      if (hasNeedsChanges) {
+        needsAttention.add(i);
+      } else if (allReviewed) {
+        reviewed.add(i);
+      } else {
+        pending.add(i);
+      }
+    }
+
     final buffer = StringBuffer();
     buffer.writeln('<nav class="file-nav">');
-    for (var i = 0; i < filePaths.length; i++) {
+    _renderFileNavGroup(buffer, 'Needs attention', needsAttention, filePaths);
+    _renderFileNavGroup(buffer, 'Pending', pending, filePaths);
+    _renderFileNavGroup(buffer, 'Reviewed', reviewed, filePaths);
+    buffer.writeln('</nav>');
+    return buffer.toString();
+  }
+
+  void _renderFileNavGroup(StringBuffer buffer, String label, List<int> indexes, List<String> filePaths) {
+    if (indexes.isEmpty) return;
+
+    buffer.writeln('<div class="file-nav-group-label">$label</div>');
+    for (final i in indexes) {
       final filePath = filePaths[i];
       final fileSections = _sections.where((s) => s.filePath == filePath).toList();
       final fileResolved = fileSections.where((s) => s.status != null).length;
+      final hasNeedsChanges = fileSections.any((s) => s.status == ReviewStatus.needsChanges);
       final allResolved = fileResolved == fileSections.length;
+
+      final dotClass = hasNeedsChanges
+          ? 'file-nav-dot-attention'
+          : allResolved
+          ? 'file-nav-dot-done'
+          : '';
 
       buffer.writeln(
         '<a href="#${_fileAnchorId(i)}" class="file-nav-item${allResolved ? ' file-nav-item-done' : ''}">'
-        '<span class="file-nav-dot"></span>'
+        '<span class="file-nav-dot $dotClass"></span>'
         '<span class="file-nav-name">${_escapeHtml(filePath)}</span>'
         '<span class="file-nav-progress">$fileResolved/${fileSections.length}</span>'
         '</a>',
       );
     }
-    buffer.writeln('</nav>');
-    return buffer.toString();
   }
 
   String _renderSection(Section section) {
