@@ -1,13 +1,14 @@
 import 'package:supabase/supabase.dart';
+import 'auth_storage.dart';
 
-// Set at compile time: `dart compile js -DSUPABASE_URL=... -DSUPABASE_ANON_KEY=...`
-// (or the equivalent --define flags via webdev/build_runner during `webdev serve`).
-const _supabaseUrl = String.fromEnvironment('SUPABASE_URL');
-const _supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+// These are the project's public URL and "publishable" key — meant to be
+// embedded in client-side code (that's the whole point of this key type),
+// so there's nothing sensitive about hardcoding them here.
+const _supabaseUrl = 'https://vtndflbwyjhpxdmuxzlb.supabase.co';
+const _supabaseAnonKey = 'sb_publishable_gmwgxT_KNxkOKQlMGRo01A_vz876R32';
 
 final supabase = SupabaseClient(
-  _supabaseUrl.isEmpty ? 'https://placeholder.supabase.co' : _supabaseUrl,
-  _supabaseAnonKey.isEmpty ? 'placeholder-anon-key' : _supabaseAnonKey,
+  _supabaseUrl,
+  _supabaseAnonKey,
+  authOptions: const AuthClientOptions(pkceAsyncStorage: BrowserAuthStorage()),
 );
-
-bool get supabaseConfigured => _supabaseUrl.isNotEmpty && _supabaseAnonKey.isNotEmpty;

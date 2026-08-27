@@ -46,6 +46,27 @@ pre.diff span {
   color: crimson;
 }
 
+.sign-in-prompt {
+  text-align: center;
+  padding: 60px 20px;
+}
+
+.sign-in-prompt button {
+  font-size: 15px;
+  font-weight: 600;
+  padding: 10px 20px;
+  border-radius: 6px;
+  border: 1px solid #1a7f37;
+  background: #1a7f37;
+  color: #fff;
+  cursor: pointer;
+  margin-top: 12px;
+}
+
+.sign-in-prompt button:hover {
+  background: #166b2f;
+}
+
 .pr-header {
   border-bottom: 1px solid #d0d7de;
   padding-bottom: 12px;
