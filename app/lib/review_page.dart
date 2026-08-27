@@ -38,6 +38,12 @@ class ReviewPage {
   /// needed to render it here, in this page, right now.
   final Map<String, String> _diffTextBySectionId = {};
 
+  /// Which folder groups are currently collapsed, by folder path. Persists
+  /// across re-renders — re-rendering happens on every status change, and
+  /// collapsing a group shouldn't reset just because you reviewed
+  /// something in a different one.
+  final Set<String> _collapsedGroups = {};
+
   ReviewPage({
     required this.owner,
     required this.repo,
@@ -185,20 +191,50 @@ class ReviewPage {
     buffer.writeln('</aside>');
 
     buffer.writeln('<main class="main-content">');
-    for (var i = 0; i < filePaths.length; i++) {
-      final filePath = filePaths[i];
-      final fileSections = _sections.where((s) => s.filePath == filePath).toList();
-      final fileResolved = fileSections.where((s) => s.status != null).length;
 
-      buffer.writeln('<section class="file-block" id="${_fileAnchorId(i)}">');
+    // Group files by folder (everything before the last "/") so related
+    // files sit together and can be collapsed as one unit — the point is
+    // to let you skip past a whole folder you don't need right now instead
+    // of scrolling past every file in it one at a time.
+    final filesByFolder = <String, List<String>>{};
+    for (final filePath in filePaths) {
+      filesByFolder.putIfAbsent(_folderOf(filePath), () => []).add(filePath);
+    }
+
+    for (final folder in filesByFolder.keys) {
+      final folderFilePaths = filesByFolder[folder]!;
+      final folderSections = _sections.where((s) => folderFilePaths.contains(s.filePath)).toList();
+      final folderResolved = folderSections.where((s) => s.status != null).length;
+      final collapsed = _collapsedGroups.contains(folder);
+
+      buffer.writeln('<div class="folder-group">');
       buffer.writeln(
-        '<div class="file-block-header">${_escapeHtml(filePath)} '
-        '<span class="file-progress">$fileResolved/${fileSections.length}</span></div>',
+        '<button class="folder-group-header" data-group="${_escapeHtml(folder)}">'
+        '<span class="folder-group-chevron">${collapsed ? '▸' : '▾'}</span>'
+        '<span class="folder-group-path">${_escapeHtml(folder)}</span>'
+        '<span class="folder-group-progress">$folderResolved/${folderSections.length}</span>'
+        '</button>',
       );
-      for (final section in fileSections) {
-        buffer.write(_renderSection(section));
+      buffer.writeln('<div class="folder-group-body${collapsed ? ' folder-group-body-collapsed' : ''}">');
+
+      for (final filePath in folderFilePaths) {
+        final i = filePaths.indexOf(filePath);
+        final fileSections = _sections.where((s) => s.filePath == filePath).toList();
+        final fileResolved = fileSections.where((s) => s.status != null).length;
+
+        buffer.writeln('<section class="file-block" id="${_fileAnchorId(i)}">');
+        buffer.writeln(
+          '<div class="file-block-header">${_escapeHtml(filePath)} '
+          '<span class="file-progress">$fileResolved/${fileSections.length}</span></div>',
+        );
+        for (final section in fileSections) {
+          buffer.write(_renderSection(section));
+        }
+        buffer.writeln('</section>');
       }
-      buffer.writeln('</section>');
+
+      buffer.writeln('</div>'); // folder-group-body
+      buffer.writeln('</div>'); // folder-group
     }
     buffer.writeln('</main>');
 
@@ -206,6 +242,15 @@ class ReviewPage {
 
     _setHtml(outputElement, buffer.toString());
     _attachButtonListeners();
+    _attachGroupToggleListeners();
+  }
+
+  /// The folder a file lives in, used to group related files together —
+  /// everything before the last "/", or "(root)" for a file with no
+  /// folder in its path.
+  String _folderOf(String filePath) {
+    final slash = filePath.lastIndexOf('/');
+    return slash == -1 ? '(root)' : filePath.substring(0, slash);
   }
 
   /// The in-page anchor id for the Nth file's section, used to jump
@@ -327,6 +372,26 @@ class ReviewPage {
         'click',
         ((web.Event _) {
           _setStatus(sectionId, status);
+        }).toJS,
+      );
+    }
+  }
+
+  /// Finds every folder-group header and wires up its click handler to
+  /// toggle that group collapsed/expanded. Same reason as
+  /// [_attachButtonListeners]: has to run after every render.
+  void _attachGroupToggleListeners() {
+    final headers = outputElement.querySelectorAll('button.folder-group-header');
+    for (var i = 0; i < headers.length; i++) {
+      final header = headers.item(i) as web.HTMLButtonElement;
+      final folder = header.getAttribute('data-group')!;
+      header.addEventListener(
+        'click',
+        ((web.Event _) {
+          if (!_collapsedGroups.remove(folder)) {
+            _collapsedGroups.add(folder);
+          }
+          _render();
         }).toJS,
       );
     }

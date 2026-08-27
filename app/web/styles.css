@@ -302,6 +302,54 @@ html, body {
   }
 }
 
+/* --- folder groups (collapsible) --- */
+
+.folder-group {
+  margin-bottom: 20px;
+}
+
+.folder-group-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  padding: 10px 0;
+  margin-bottom: 14px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.folder-group-header:hover .folder-group-path {
+  color: var(--accent);
+}
+
+.folder-group-chevron {
+  width: 10px;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.folder-group-path {
+  flex: 1;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.folder-group-progress {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.folder-group-body-collapsed {
+  display: none;
+}
+
 /* --- file / section content --- */
 
 .file-block {
