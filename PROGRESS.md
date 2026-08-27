@@ -13,16 +13,17 @@
 - Roadmap step 4: jump-to-file nav list, GitHub's existing file order (no custom sort — deferred, see DESIGN.md), position-based anchor ids. Verified against a 2-file test PR.
 - Roadmap step 5: one-click "Quick approve" button on trivial sections, sets status straight to LGTM. Built on its own branch + real PR (#2) instead of committing straight to master — first use of that workflow; also gives more realistic test data than synthetic fixture files going forward. Verified against a genuinely isolated trivial file (multi-commit edits to an existing file merge into one hunk in GitHub's base→head diff, which isn't trivial — learned this while testing).
 - **v0 complete** — all 5 roadmap steps done.
-- `extension/` — roadmap step 6, merged (PR #3). Vanilla JS Manifest V3, floating "Review in DiffState" button on GitHub PR pages, links to the app with owner/repo/pr. App URL still hardcoded to `localhost:8080` — needs updating once the app is deployed somewhere real.
+- `extension/` — roadmap step 6, merged (PR #3). Vanilla JS Manifest V3, floating "Review in DiffState" button on GitHub PR pages, links to the app with owner/repo/pr.
 - Roadmap step 7, merged (PR #4): real persistence via Supabase (project created, schema applied) + GitHub sign-in (zero scopes). Review state now lives in the database, tagged to whoever's signed in, instead of browser local storage (`local_storage.dart` deleted). See `docs/changes/0004-supabase-persistence.md` for the full writeup.
 - `docs/changes/` — new convention: a plain-language explainer doc per feature PR, written before asking to merge, so review isn't blind. Recorded in `CLAUDE.md`.
-- Repo: public, https://github.com/akhilsrivatsa/diffstate. Fixture PR: #1 (multiple test files, not meant to be merged). PRs #2–#4 all merged.
+- **App is deployed and live**: https://akhilsrivatsa.github.io/diffstate/ — GitHub Pages, auto-deploys on every push to `app/**` via `.github/workflows/deploy.yml` (PR #5, see `docs/changes/0005-deploy-github-pages.md`). Extension now points at the real URL instead of localhost.
+- Two bug fixes found via the live deployment, both direct-to-master (small fixes, not feature-branch-worthy):
+  - `review_page.dart` had no error handling around the Supabase persistence calls — a failure there hung the page forever on "Loading…" instead of showing an error. Now wrapped in try/catch like the GitHub fetch already was.
+  - RLS on `pull_requests`/`sections` only granted `insert`+`select`, but `upsert()` does an update when a matching row already exists (e.g. reopening a PR loaded during earlier local testing) — no policy allowed that, silently blocked. Fixed via `supabase/migrations/0002_fix_upsert_rls.sql` (added `update` policies).
+- Repo: public, https://github.com/akhilsrivatsa/diffstate. Fixture PR: #1 (multiple test files, not meant to be merged). PRs #2–#5 all merged.
 
 ## In flight
-- Nothing currently in progress.
-
-## Still open
-- Deployment — app only runs locally via `webdev serve`; the extension's link and any real usage depend on your machine being on. Was deferred until Supabase landed (done now) — worth doing next.
+- Nothing currently in progress. Full deployed app verified working end-to-end (sign in, load PR, review, persistence).
 
 ## Parked (deliberate, not forgotten)
 - **GitLab adapter**: architecture supports it (`CodeHostAdapter`), not built.
