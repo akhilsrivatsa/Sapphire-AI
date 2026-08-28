@@ -33,10 +33,17 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 8. GitLab adapter — implements the existing `CodeHostAdapter` interface, no changes elsewhere
 9. AI-assisted filtering / within-diff relationship suggestions — scoped to relationships *within* one diff, not a whole-repo graph. Approach undecided between an LLM call (Gemini, free tier, via one Supabase Edge Function to hold the key) and deterministic parsing (tree-sitter) — see Parked ideas. If an LLM is used: must be explicit opt-in, clearly disclosed, never on by default — sending someone's code to a third-party LLM is their call to make, not ours to make for them (sharper once private repos are involved). Bring-your-own-key is the likely path for companies who won't accept it going through our own provider relationship. The Edge Function itself also needs abuse/cost rate-limiting once real users exist
 10. Private repo support — needs a GitHub App (not OAuth) with per-repo install + a small Edge Function to hold its key. No code content would be persisted anywhere even then — diffs are fetched live and rendered in the browser; only section metadata (hashes, line numbers, status) goes to Supabase, never the code itself. Real trust barrier regardless: an early, unproven tool likely can't get private-repo trust from security-conscious companies without a track record — start with public repos / friendlier early adopters, not enterprise, on day one
+11. **AI context capture** — the actual differentiator from an automated-review tool like CodeRabbit (see the "genuinely different category" discussion earlier): DiffState never judges code, it helps a human reviewer with context an AI coding agent has but a plain diff loses. Not scoped/sequenced in detail yet, but the shape of it:
+    - A tool that listens to AI coding-agent chat sessions (not just the final diff).
+    - Identify which code blocks are unedited AI output vs. blocks the human went back and edited afterward — provenance, not just "AI wrote this PR." Unedited AI output is the least human-vetted code and should get review priority.
+    - Version the user's prompts themselves over time, not just the resulting code.
+    - Detect sections where no human review actually happened at all (a real gap, not just "unreviewed in DiffState" — could include work that shipped without ever being looked at).
+    - Show the originating AI prompt as an overlay/annotation directly on the relevant code, so a reviewer doesn't have to go dig through a separate chat log to find why something was written this way.
+    - Parse the AI conversation to detect disagreement moments — where the human rejected or corrected what the AI proposed and asked for something different — since that's a stronger signal than a block that was accepted as-is.
 
 ### Explicitly out of scope for v0
 
-- AI context capture (pulling suggestion/edit/reasoning out of a coding agent session)
+- AI context capture (pulling suggestion/edit/reasoning out of a coding agent session — see phase 11)
 - Multi-reviewer visibility — each reviewer's decisions stay private to them, decided deliberately
 - Full-repo dependency graph / deep static analysis
 - GitLab, private repos (see phases above — designed for, not built)
@@ -63,7 +70,7 @@ Supabase schema (`supabase/migrations/0001_init.sql`):
 - `pull_requests`: owner, repo, number, title, url
 - `sections`: pull_request_id, file_path, stable id (hash of file path + normalized chunk text — same chunk gets the same id across reloads, but a later edit to that chunk gets a *new* id, so an edited section is treated as unreviewed rather than silently keeping a stale decision), start/end line, `is_simple`
 - `review_states`: section_id, **reviewer_id**, status, updated_at — row-level security restricts each reviewer to their own rows (`auth.uid() = reviewer_id`). Per-user by design from the start.
-- `ai_contexts` (phase 2, not designed in detail yet): will hold captured AI suggestion/edit/reasoning per section or file
+- `ai_contexts` (phase 11, not designed in detail yet): will hold captured AI suggestion/edit/reasoning per section or file — see phase 11 above for the fuller shape of what needs capturing
 
 ## Parked ideas / open questions
 
