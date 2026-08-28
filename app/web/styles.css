@@ -21,20 +21,18 @@
   --radius: 8px;
   --radius-sm: 6px;
 
-  /* The diff/code panel is always dark, like an IDE editor pane, regardless
-     of the light page theme around it -- code needs its own dedicated
-     "viewport" to actually stand out instead of blending into the page. */
-  --code-bg: #1a1a24;
-  --code-border: #2c2c39;
-  --code-text: #c9c9d6;
-  --code-text-faint: #6e6e82;
-  /* Solid colors, not a translucent tint over --code-bg -- a low-opacity
-     overlay read as a muddy/streaky wash rather than clean diff coloring.
-     Values modeled on GitHub's own dark-mode diff colors. */
-  --code-added-bg: #1c3829;
-  --code-added-text: #7ee2a8;
-  --code-removed-bg: #3d1e20;
-  --code-removed-text: #f5a8a3;
+  /* The diff/code panel gets its own light-gray "viewport" background,
+     distinct enough from the pure-white page to still read as its own
+     panel, without going dark. Modeled on GitHub's own light-mode diff
+     colors. */
+  --code-bg: #f6f8fa;
+  --code-border: #d5d5e0;
+  --code-text: #24292f;
+  --code-text-faint: #6e7781;
+  --code-added-bg: #dafbe1;
+  --code-added-text: #116329;
+  --code-removed-bg: #ffebe9;
+  --code-removed-text: #82071e;
 }
 
 * {
