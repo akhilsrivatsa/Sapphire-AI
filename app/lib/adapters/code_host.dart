@@ -22,3 +22,12 @@ abstract class CodeHostAdapter {
   /// Fetches every changed file for a given pull/merge request.
   Future<List<ChangedFile>> fetchPullRequestFiles(String owner, String repo, int number);
 }
+
+/// Thrown when a repo/PR can't be found through a given fetch path —
+/// could mean it genuinely doesn't exist, or that it's private and this
+/// particular path doesn't have permission to see it. A caller with
+/// another way to check (e.g. a private-repo path) should try that next
+/// rather than treat this as a real failure.
+class RepoNotFoundOrPrivate implements Exception {
+  const RepoNotFoundOrPrivate();
+}

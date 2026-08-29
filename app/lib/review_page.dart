@@ -2,6 +2,7 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 import 'adapters/code_host.dart';
 import 'adapters/github_adapter.dart';
+import 'adapters/github_app_adapter.dart';
 import 'auth.dart';
 import 'diff.dart';
 import 'models.dart';
@@ -71,9 +72,27 @@ class ReviewPage {
 
     _renderCentered('<div class="spinner"></div><p>Loading ${_escapeHtml('$owner/$repo')} #$prNumber…</p>');
 
-    final List<ChangedFile> files;
+    List<ChangedFile> files;
     try {
-      files = await GitHubAdapter().fetchPullRequestFiles(owner, repo, prNumber);
+      // Try the plain public fetch first — it's cheaper (no Edge Function
+      // round trip) and works for the vast majority of repos. Only fall
+      // back to the GitHub App path when the public fetch can't find the
+      // repo at all, which also covers "it's private."
+      try {
+        files = await GitHubAdapter().fetchPullRequestFiles(owner, repo, prNumber);
+      } on RepoNotFoundOrPrivate {
+        files = await GitHubAppAdapter().fetchPullRequestFiles(owner, repo, prNumber);
+      }
+    } on GitHubAppNotInstalled catch (e) {
+      _renderCentered(
+        '<div class="sign-in-card">'
+        '<p>This repo is either private or doesn\'t exist. If it\'s private, '
+        'install DiffState\'s GitHub App on it to review it here.</p>'
+        '<a class="button-link" href="${e.installUrl}" target="_blank" rel="noopener">'
+        'Install DiffState on GitHub</a>'
+        '</div>',
+      );
+      return;
     } catch (e) {
       _renderCentered('<p class="error">Failed to load PR: ${_escapeHtml(e.toString())}</p>');
       return;
