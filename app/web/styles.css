@@ -1,201 +1,550 @@
-@import url('https://fonts.googleapis.com/css2?family=Roboto&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+:root {
+  --bg: #ffffff;
+  --bg-sidebar: #f6f6f9;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f0f0f5;
+  --border: #e3e3ea;
+  --border-light: #d5d5e0;
+  --text: #1a1a24;
+  --text-muted: #5c5c6e;
+  --text-faint: #8f8fa3;
+  --accent: #6d4fe0;
+  --accent-dim: rgba(109, 79, 224, 0.1);
+  --success: #1a7f37;
+  --success-dim: rgba(26, 127, 55, 0.1);
+  --danger: #cf222e;
+  --danger-dim: rgba(207, 34, 46, 0.09);
+  --warning: #9a6700;
+  --warning-dim: rgba(154, 103, 0, 0.1);
+  --radius: 8px;
+  --radius-sm: 6px;
+
+  /* The diff/code panel gets its own light-gray "viewport" background,
+     distinct enough from the pure-white page to still read as its own
+     panel, without going dark. Modeled on GitHub's own light-mode diff
+     colors. */
+  --code-bg: #f6f8fa;
+  --code-border: #d5d5e0;
+  --code-text: #24292f;
+  --code-text-faint: #6e7781;
+  --code-added-bg: #dafbe1;
+  --code-added-text: #116329;
+  --code-removed-bg: #ffebe9;
+  --code-removed-text: #82071e;
+}
+
+* {
+  box-sizing: border-box;
+}
 
 html, body {
   width: 100%;
   height: 100%;
   margin: 0;
   padding: 0;
-  font-family: 'Roboto', sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 #output {
-  padding: 20px;
-  text-align: left;
-  max-width: 900px;
-  margin: 0 auto;
+  height: 100%;
 }
 
-pre.diff {
-  font-family: ui-monospace, monospace;
-  font-size: 13px;
-  background: #f6f8fa;
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-  padding: 10px;
-  overflow-x: auto;
-  white-space: pre;
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
 }
-
-pre.diff span {
-  display: block;
+::-webkit-scrollbar-track {
+  background: transparent;
 }
-
-.diff-added {
-  background: #e6ffed;
+::-webkit-scrollbar-thumb {
+  background: var(--border-light);
+  border-radius: 5px;
 }
-
-.diff-removed {
-  background: #ffeef0;
-}
-
-.diff-header {
-  color: #57606a;
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-faint);
 }
 
 .error {
-  color: crimson;
+  color: var(--danger);
 }
 
-.sign-in-prompt {
-  text-align: center;
-  padding: 60px 20px;
+/* --- layout shell --- */
+
+.app-shell {
+  display: flex;
+  height: 100vh;
 }
 
-.sign-in-prompt button {
+.sidebar {
+  width: 280px;
+  flex-shrink: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border);
+}
+
+.main-content {
+  flex: 1;
+  height: 100%;
+  overflow-y: auto;
+  padding: 28px 40px 80px;
+  max-width: 1000px;
+}
+
+/* --- sidebar --- */
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 20px 16px;
+  font-weight: 700;
   font-size: 15px;
-  font-weight: 600;
-  padding: 10px 20px;
-  border-radius: 6px;
-  border: 1px solid #1a7f37;
-  background: #1a7f37;
-  color: #fff;
-  cursor: pointer;
-  margin-top: 12px;
+  letter-spacing: -0.01em;
 }
 
-.sign-in-prompt button:hover {
-  background: #166b2f;
+.brand-mark {
+  color: var(--accent);
+  font-size: 15px;
 }
 
-.pr-header {
-  border-bottom: 1px solid #d0d7de;
-  padding-bottom: 12px;
-  margin-bottom: 20px;
+.brand-mark-lg {
+  font-size: 32px;
+  margin-bottom: 8px;
 }
 
-.pr-header h1 {
-  font-size: 20px;
-  margin: 0 0 4px;
+.sidebar-pr {
+  padding: 0 20px 18px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.pr-repo {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 .pr-number {
-  color: #57606a;
-  font-weight: normal;
+  color: var(--text-faint);
+  font-weight: 500;
 }
 
-.progress {
-  color: #57606a;
-  font-size: 14px;
-  margin: 0;
+.pr-progress-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+  margin-top: 12px;
 }
 
-.file-block {
-  margin-bottom: 28px;
+.pr-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--success));
+  border-radius: 3px;
+  transition: width 0.3s ease;
 }
 
-.file-block h2 {
-  font-size: 15px;
-  font-family: ui-monospace, monospace;
-  border-bottom: 1px solid #eaeef2;
-  padding-bottom: 6px;
-}
-
-.file-progress {
-  color: #57606a;
-  font-weight: normal;
-  font-size: 13px;
-}
-
-.section {
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-  padding: 10px;
-  margin: 10px 0;
-  position: relative;
-}
-
-.section-resolved {
-  opacity: 0.55;
-}
-
-.simple-badge {
-  position: absolute;
-  top: 8px;
-  right: 10px;
-  font-size: 11px;
-  color: #1a7f37;
-  font-weight: 600;
-  text-transform: uppercase;
-}
-
-.section-actions {
-  display: flex;
-  gap: 8px;
+.pr-progress-text {
+  font-size: 12px;
   margin-top: 10px;
 }
 
-.status-btn {
-  font-size: 13px;
-  padding: 5px 12px;
+/* Shared everywhere progress shows up: overall PR, each folder group,
+   each file. Same colors/wording throughout so "red = needs attention,
+   green = done, gray = still pending" holds consistently. */
+.progress-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 9px;
   border-radius: 999px;
-  border: 1px solid #d0d7de;
-  background: #fff;
-  cursor: pointer;
-  color: #24292f;
 }
 
-.status-btn:hover {
-  background: #f6f8fa;
+.progress-badge-done {
+  background: var(--success-dim);
+  color: var(--success);
 }
 
-.status-btn.active-lgtm {
-  background: #1a7f37;
-  border-color: #1a7f37;
-  color: #fff;
+.progress-badge-attention {
+  background: var(--danger-dim);
+  color: var(--danger);
 }
 
-.status-btn.active-needs_changes {
-  background: #cf222e;
-  border-color: #cf222e;
-  color: #fff;
+.progress-badge-pending {
+  background: var(--bg-card-hover);
+  color: var(--text-muted);
 }
 
-.status-btn.active-deferred {
-  background: #9a6700;
-  border-color: #9a6700;
-  color: #fff;
+.progress-count {
+  font-size: 11px;
+  color: var(--text-faint);
 }
 
 .file-nav {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-bottom: 20px;
-  padding: 10px 14px;
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-  background: #f6f8fa;
+  overflow-y: auto;
+  padding: 0 8px 16px;
 }
 
-.file-nav a {
-  font-size: 13px;
-  font-family: ui-monospace, monospace;
-  color: #0969da;
+.file-nav-group-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+  padding: 16px 12px 6px;
+}
+
+.file-nav-group-label:first-child {
+  padding-top: 4px;
+}
+
+.file-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border-left: 2px solid transparent;
   text-decoration: none;
+  color: var(--text);
+  font-size: 12.5px;
+  transition: all 0.12s ease;
 }
 
-.file-nav a:hover {
-  text-decoration: underline;
+.file-nav-item:hover {
+  background: var(--accent-dim);
+  border-left-color: var(--accent);
+}
+
+.file-nav-item:hover .file-nav-name {
+  color: var(--text);
+}
+
+.file-nav-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.file-nav-dot-done {
+  background: var(--success);
+}
+
+.file-nav-dot-attention {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-dim);
+}
+
+.file-nav-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.file-nav-progress {
+  color: var(--text-faint);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.file-nav-item-done .file-nav-progress {
+  color: var(--success);
+}
+
+.file-nav-item-attention .file-nav-progress {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* --- centered states (loading / sign-in / error) --- */
+
+.centered-screen {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 20px;
+}
+
+.sign-in-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 380px;
+}
+
+.sign-in-card h1 {
+  font-size: 20px;
+  margin: 0 0 8px;
+}
+
+.sign-in-card p {
+  color: var(--text-muted);
+  margin: 0 0 24px;
+}
+
+.sign-in-card button,
+.centered-screen button {
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 10px 22px;
+  border-radius: var(--radius);
+  border: none;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+}
+
+.sign-in-card button:hover,
+.centered-screen button:hover {
+  filter: brightness(1.1);
+}
+
+.spinner {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2.5px solid var(--border-light);
+  border-top-color: var(--accent);
+  animation: spin 0.7s linear infinite;
+  margin: 0 auto 16px;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- folder groups (collapsible) --- */
+
+.folder-group {
+  margin-bottom: 20px;
+}
+
+.folder-group-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  padding: 10px 0;
+  margin-bottom: 14px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.folder-group-header:hover .folder-group-path {
+  color: var(--accent);
+}
+
+.folder-group-chevron {
+  width: 10px;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.folder-group-path {
+  flex: 1;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.folder-group-progress {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.folder-group-body-collapsed {
+  display: none;
+}
+
+/* --- file / section content --- */
+
+.file-block {
+  margin-bottom: 32px;
+}
+
+.file-block-header {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  padding: 10px 0;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 14px;
+  z-index: 1;
+}
+
+.file-progress {
+  color: var(--text-faint);
+  font-weight: 400;
+  font-size: 12px;
+}
+
+.section {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-light);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  position: relative;
+  transition:
+    opacity 0.2s ease,
+    border-color 0.2s ease;
+}
+
+/* Dim only the code panel itself, not the whole card -- opacity on the
+   whole section washed the dark code panel out to gray mush against the
+   light page background, which made resolved sections *harder* to read,
+   not just quieter. Buttons/border stay crisp so they're still easy to
+   read and click. */
+.section-resolved pre.diff {
+  opacity: 0.85;
+}
+
+.section-status-lgtm {
+  border-left-color: var(--success);
+}
+
+.section-status-needs_changes {
+  border-left-color: var(--danger);
+}
+
+.section-status-deferred {
+  border-left-color: var(--warning);
+}
+
+.simple-badge {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  font-size: 10px;
+  color: var(--success);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+pre.diff {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: var(--radius-sm);
+  padding: 10px 0;
+  overflow-x: auto;
+  white-space: pre;
+  margin: 0;
+}
+
+/* Each of these wraps a run of one or more consecutive same-kind lines,
+   not a single line -- that's what makes several added/removed lines in a
+   row read as one contiguous block instead of individually-outlined
+   stripes. */
+pre.diff div {
+  display: block;
+  padding: 2px 12px;
+}
+
+.diff-added {
+  background: var(--code-added-bg);
+  color: var(--code-added-text);
+}
+
+.diff-removed {
+  background: var(--code-removed-bg);
+  color: var(--code-removed-text);
+}
+
+.diff-header {
+  color: var(--code-text-faint);
+}
+
+.diff-context {
+  color: var(--code-text);
+}
+
+.section-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.status-btn {
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-light);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.status-btn:hover {
+  border-color: var(--text-faint);
+  color: var(--text);
+}
+
+.status-btn.active-lgtm {
+  background: var(--success);
+  border-color: var(--success);
+  color: #06280c;
+}
+
+.status-btn.active-needs_changes {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #2c0705;
+}
+
+.status-btn.active-deferred {
+  background: var(--warning);
+  border-color: var(--warning);
+  color: #2b1c02;
 }
 
 .quick-approve-btn {
-  background: #dafbe1;
-  border-color: #1a7f37;
-  color: #1a7f37;
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
   font-weight: 600;
-  margin-right: 4px;
 }
 
 .quick-approve-btn:hover {
-  background: #c3f3ce;
+  background: var(--accent);
+  color: #fff;
 }
