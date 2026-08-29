@@ -25,11 +25,10 @@
 - Repo: public, https://github.com/akhilsrivatsa/diffstate. Fixture PR: #1 (multiple test files, not meant to be merged). PRs #2–#7 all merged.
 
 ## In flight
-- Nothing currently in progress. Full deployed app verified working end-to-end (sign in, load PR, review, persistence, new UI, private repos).
+- **Phase 9, AI-assisted filtering / within-diff relationship suggestions**: decided on tree-sitter (deterministic parsing) over an LLM call — see DESIGN.md item 9 for why. Branch `feat/tree-sitter-filtering`, PR #8 open. Built so far: real file-content fetching, language detection, tree-sitter WASM integration (verified in-browser), section classification (function/class/variable) and crude within-diff relationship linking (both unit-tested on the Dart VM — see `docs/changes/0008-tree-sitter-code-classification.md`), and UI badges/links for both. Public repos only so far. Not yet verified end-to-end against a real PR in a live browser — a hand-driven headless-Chrome attempt to do that ran into repeated environment issues and was abandoned in favor of unit tests (see the explainer doc's "worth understanding" section); still worth a manual pass before relying on this feature's output.
 
 ## Parked (deliberate, not forgotten)
 - **GitLab**: explicitly dropped, not deferred — decided to focus on GitHub only. `CodeHostAdapter` still architecturally supports adding it later if that ever changes.
-- **AI filtering / within-diff relationship suggestions**: needs a Gemini API key (free tier, user's own) + one Supabase Edge Function to hold it. Not started.
 - **Multi-reviewer visibility**: decided against for v0 — review state stays private per reviewer.
 - **AI context capture** (phase 11, DESIGN.md): fleshed out in detail (chat-listening, AI-vs-human-edit provenance, prompt versioning, unreviewed-work detection, inline prompt overlays, disagreement detection), but needs a design pass (where capture happens, which agent/editor first) before any building starts. Not sequenced yet.
 
