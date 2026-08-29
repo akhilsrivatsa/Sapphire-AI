@@ -4,3 +4,7 @@
 
 # Supabase CLI local cache/state, not source.
 supabase/.temp/
+
+# Vercel project linkage and generated Build Output API artifacts.
+.vercel/
+.env*
