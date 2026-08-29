@@ -23,6 +23,12 @@ class GitHubAdapter implements CodeHostAdapter {
         'https://api.github.com/repos/$owner/$repo/pulls/$number/files?per_page=100&page=$page',
       );
       final res = await http.get(uri, headers: {'Accept': 'application/vnd.github+json'});
+      if (res.statusCode == 404) {
+        // Unauthenticated requests get a 404 both for a repo that truly
+        // doesn't exist and for one that exists but is private — GitHub
+        // doesn't distinguish, to avoid confirming private repos exist.
+        throw const RepoNotFoundOrPrivate();
+      }
       if (res.statusCode != 200) {
         throw Exception('GitHub API error ${res.statusCode}: ${res.body}');
       }

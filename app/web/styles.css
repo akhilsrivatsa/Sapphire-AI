@@ -303,7 +303,9 @@ html, body {
 }
 
 .sign-in-card button,
-.centered-screen button {
+.centered-screen button,
+.centered-screen a.button-link {
+  display: inline-block;
   font-family: inherit;
   font-size: 14px;
   font-weight: 600;
@@ -312,11 +314,13 @@ html, body {
   border: none;
   background: var(--accent);
   color: #fff;
+  text-decoration: none;
   cursor: pointer;
 }
 
 .sign-in-card button:hover,
-.centered-screen button:hover {
+.centered-screen button:hover,
+.centered-screen a.button-link:hover {
   filter: brightness(1.1);
 }
 
