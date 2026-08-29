@@ -54,6 +54,13 @@ Feature work goes through a real branch + GitHub PR (not straight to `master`) �
 
 ## Architecture & tech stack
 
+### Repository module boundaries
+
+- `app/` is the frontend module. It owns browser rendering, review interaction, GitHub/Supabase client adapters, and frontend tests.
+- `supabase/` is the backend module. It owns database migrations and deployed Edge Functions.
+- `.diffstate/agent-context.json` is a versioned transport contract, not backend implementation. A capture tool can produce it and the frontend can consume it without coupling either module to the other's internals.
+- Frontend and backend implementation changes should use separate branches and pull requests. A contract change can be described in both PRs, but schema/functions and UI work should not be mixed into one review unless they are impossible to deploy independently.
+
 - **Frontend**: Dart + HTML/CSS (`package:web`, real DOM — not Flutter Web). Chosen for the user's existing fluency with this stack.
 - **Backend**: Supabase (hosted Postgres + REST API + auth). No custom server we run ourselves. One Supabase Edge Function (`supabase/functions/github-app-pr-files/`) exists to hold the private-repo GitHub App's private key — the only server-side code in the whole project, and only because that key genuinely can't live in the browser. Access control otherwise via row-level security, not a trusted middle tier.
 - **Browser extension**: separate codebase, vanilla JS/TS (Manifest V3 requires this — no Dart option). Thin launcher only: detect a PR page, inject one icon, build a link into the app.

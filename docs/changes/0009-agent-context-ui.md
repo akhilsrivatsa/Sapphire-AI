@@ -8,6 +8,8 @@ This change builds the first review experience for that information. It delibera
 
 ## What changed
 
+### Frontend
+
 **Agent context model**: `app/lib/agent_context.dart` defines the frontend contract for provenance, prompt versions, reasoning and outcome summaries, evidence, and a chronological activity timeline. It also defines the four queue filters and keeps their matching logic independent from the DOM.
 
 **Interactive review queue**: sections with captured context now show provenance directly above the diff: Agent generated, Human edited, or Agent + human. Disagreements get a separate amber signal. The queue can be filtered to all changes, agent-backed changes, human-edited changes, or disagreement moments.
@@ -25,6 +27,10 @@ This change builds the first review experience for that information. It delibera
 **Unambiguous account handling**: the sign-in screen now labels the repository as the review target instead of letting its owner look like the current account. Once signed in, the sidebar shows the actual reviewer identity from GitHub metadata and provides a visible sign-out action. OAuth errors are cleaned from the callback URL and shown instead of silently falling through.
 
 **Safe localhost preview**: local builds no longer send reviewers into an OAuth flow that may fall back to the hosted site when localhost is not in Supabase's redirect allowlist. The sign-in screen offers an explicit public-PR preview instead. `preview=1` loads real GitHub data, keeps decisions in memory, and marks the sidebar as Preview; hosted review still requires GitHub identity and persists decisions normally.
+
+### Backend
+
+No backend implementation changes are included. This PR does not modify `supabase/migrations/` or `supabase/functions/`. Agent context is currently supplied through the versioned repository sidecar; any future ingestion API, retention policy, or database schema will be implemented and reviewed in a separate backend PR.
 
 ## How it fits together
 
