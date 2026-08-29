@@ -1,3 +1,5 @@
+import 'package:http/http.dart' as http;
+
 /// One changed file in a pull/merge request, in a shape that doesn't
 /// depend on which platform it came from — no GitHub or GitLab specific
 /// field names here.
@@ -9,7 +11,14 @@ class ChangedFile {
   /// return one, e.g. for a binary file).
   final String? diffText;
 
-  ChangedFile({required this.path, this.diffText});
+  /// Where to fetch this file's full content (at the PR's head commit),
+  /// if this adapter knows how to provide one — null means "not
+  /// available through this path," not "the file has no content." Used
+  /// for real code parsing (tree-sitter), which needs actual source, not
+  /// just a diff snippet with a few lines of context.
+  final String? rawContentUrl;
+
+  ChangedFile({required this.path, this.diffText, this.rawContentUrl});
 }
 
 /// What every code-hosting platform has to implement in order to be
@@ -21,6 +30,17 @@ class ChangedFile {
 abstract class CodeHostAdapter {
   /// Fetches every changed file for a given pull/merge request.
   Future<List<ChangedFile>> fetchPullRequestFiles(String owner, String repo, int number);
+}
+
+/// Fetches a file's full content from a [ChangedFile.rawContentUrl]. Plain
+/// HTTP GET — doesn't depend on which adapter produced the URL, so it
+/// isn't part of [CodeHostAdapter] itself.
+Future<String> fetchRawContent(String rawContentUrl) async {
+  final res = await http.get(Uri.parse(rawContentUrl));
+  if (res.statusCode != 200) {
+    throw Exception('Failed to fetch file content: ${res.statusCode}');
+  }
+  return res.body;
 }
 
 /// Thrown when a repo/PR can't be found through a given fetch path —

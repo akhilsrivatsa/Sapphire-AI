@@ -36,7 +36,11 @@ class GitHubAdapter implements CodeHostAdapter {
       final filesInThisPage = (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
       files.addAll(
         filesInThisPage.map(
-          (f) => ChangedFile(path: f['filename'] as String, diffText: f['patch'] as String?),
+          (f) => ChangedFile(
+            path: f['filename'] as String,
+            diffText: f['patch'] as String?,
+            rawContentUrl: f['raw_url'] as String?,
+          ),
         ),
       );
 
