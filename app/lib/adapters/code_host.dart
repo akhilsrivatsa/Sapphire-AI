@@ -52,7 +52,23 @@ class PullRequestSummary {
 /// GitHub or GitLab details directly — only on this interface.
 abstract class CodeHostAdapter {
   /// Fetches every changed file for a given pull/merge request.
-  Future<List<ChangedFile>> fetchPullRequestFiles(String owner, String repo, int number);
+  Future<List<ChangedFile>> fetchPullRequestFiles(
+    String owner,
+    String repo,
+    int number,
+  );
+}
+
+/// Supplies the live pull request queue for one repository.
+///
+/// This is separate from [CodeHostAdapter] because listing a repository's
+/// pull requests and fetching one pull request's files are independently
+/// deployable backend capabilities.
+abstract class PullRequestFeed {
+  Future<List<PullRequestSummary>> fetchOpenPullRequests({
+    required String owner,
+    required String repo,
+  });
 }
 
 /// Fetches a file's full content from a [ChangedFile.rawContentUrl]. Plain

@@ -4,6 +4,7 @@ import 'package:web/web.dart' as web;
 
 import 'adapters/code_host.dart';
 import 'adapters/github_adapter.dart';
+import 'adapters/github_app_pull_request_feed.dart';
 import 'auth.dart';
 import 'reviewer_identity.dart';
 import 'supabase_client.dart';
@@ -27,27 +28,41 @@ enum _PrFilter {
   const _PrFilter(this.label);
 }
 
+enum _FeedSource {
+  publicGitHub('Public API'),
+  githubApp('GitHub App');
+
+  final String label;
+  const _FeedSource(this.label);
+}
+
 /// Shows every open pull request in one repo, with a filter to narrow it
 /// down to just what's asking for your review or what you opened --
 /// so opening DiffState doesn't require already having a PR link in hand.
 ///
-/// Scoped to one hardcoded repo and public repos only for now -- see
-/// DESIGN.md's parked "assigned-PRs dashboard" note for the fuller
-/// version (multiple repos, private repos) this could grow into later.
+/// The selected repository comes from the URL. Public repositories load
+/// directly from GitHub; private repositories use a separately deployable
+/// GitHub App feed when that backend capability is available.
 class DashboardPage {
   final String owner;
   final String repo;
   final web.HTMLElement outputElement;
+  final PullRequestFeed publicFeed;
+  final PullRequestFeed privateFeed;
 
   List<PullRequestSummary> _pullRequests = [];
   String? _username;
   _PrFilter _filter = _PrFilter.all;
+  _FeedSource _feedSource = _FeedSource.publicGitHub;
 
   DashboardPage({
     required this.owner,
     required this.repo,
     required this.outputElement,
-  });
+    PullRequestFeed? publicFeed,
+    PullRequestFeed? privateFeed,
+  }) : publicFeed = publicFeed ?? GitHubAdapter(),
+       privateFeed = privateFeed ?? GitHubAppPullRequestFeed();
 
   /// Handles a returning sign-in redirect if there is one, then either
   /// shows a sign-in prompt or loads and renders the PR list.
@@ -80,10 +95,24 @@ class DashboardPage {
     }
 
     try {
-      _pullRequests = await GitHubAdapter().fetchOpenPullRequests(
-        owner: owner,
-        repo: repo,
-      );
+      try {
+        _pullRequests = await publicFeed.fetchOpenPullRequests(
+          owner: owner,
+          repo: repo,
+        );
+        _feedSource = _FeedSource.publicGitHub;
+      } on RepoNotFoundOrPrivate {
+        try {
+          _pullRequests = await privateFeed.fetchOpenPullRequests(
+            owner: owner,
+            repo: repo,
+          );
+          _feedSource = _FeedSource.githubApp;
+        } on PrivatePullRequestFeedUnavailable catch (error) {
+          _renderPrivateFeedUnavailable(installUrl: error.installUrl);
+          return;
+        }
+      }
     } catch (e) {
       _renderCentered(
         '<p class="error">Failed to load pull requests: ${_escapeHtml(e.toString())}</p>',
@@ -124,6 +153,7 @@ class DashboardPage {
       '<span>Repository</span>'
       '<strong>${_escapeHtml('$owner/$repo')}</strong>'
       '</div>'
+      '${_repositoryPickerHtml(compact: true)}'
       '<button id="sign-in-btn">Continue with GitHub</button>'
       '<div class="auth-permission-note">'
       '<span class="auth-permission-dot"></span>'
@@ -140,6 +170,7 @@ class DashboardPage {
         signInWithGitHub();
       }).toJS,
     );
+    _attachRepositoryPicker();
   }
 
   /// Every pull request matching the currently selected filter, already
@@ -168,31 +199,24 @@ class DashboardPage {
     );
     final buffer = StringBuffer();
     buffer.writeln('<div class="dashboard-shell">');
-    buffer.writeln('<div class="dashboard-header">');
-    buffer.writeln('<div class="dashboard-brand">');
-    buffer.writeln('<span class="brand-mark" aria-hidden="true"></span>');
-    buffer.writeln(
-      '<span class="brand-lockup"><strong>DiffState</strong><small>Review workspace</small></span>',
-    );
-    buffer.writeln('</div>');
-    buffer.writeln('<div class="dashboard-account">');
-    buffer.writeln('<span>Reviewer</span>');
-    buffer.writeln('<strong>${_escapeHtml(identity.displayName)}</strong>');
-    buffer.writeln(
-      '<button id="dashboard-sign-out" aria-label="Sign out ${_escapeHtml(identity.displayName)}">Sign out</button>',
-    );
-    buffer.writeln('</div>');
-    buffer.writeln('</div>');
+    _writeDashboardHeader(buffer, identity);
 
     buffer.writeln('<div class="dashboard-heading">');
     buffer.writeln(
       '<span class="review-eyebrow">Pull request dashboard</span>',
     );
     buffer.writeln('<h1>Review queue</h1>');
+    buffer.writeln('<div class="dashboard-repo-line">');
     buffer.writeln(
       '<p class="dashboard-repo">${_escapeHtml('$owner/$repo')}</p>',
     );
+    buffer.writeln(
+      '<span class="dashboard-source"><i></i>Live GitHub · ${_feedSource.label}</span>',
+    );
     buffer.writeln('</div>');
+    buffer.writeln('</div>');
+
+    buffer.writeln(_repositoryPickerHtml());
 
     buffer.writeln('<div class="dashboard-filters">');
     for (final filter in _PrFilter.values) {
@@ -226,7 +250,111 @@ class DashboardPage {
     buffer.writeln('</div>');
     _setHtml(outputElement, buffer.toString());
     _attachFilterListeners();
+    _attachRepositoryPicker();
     _attachSignOutListener();
+  }
+
+  void _renderPrivateFeedUnavailable({String? installUrl}) {
+    final user = supabase.auth.currentUser!;
+    final identity = ReviewerIdentity.fromMetadata(
+      metadata: user.userMetadata,
+      email: user.email,
+    );
+    final buffer = StringBuffer('<div class="dashboard-shell">');
+    _writeDashboardHeader(buffer, identity);
+    buffer.writeln('<div class="dashboard-heading">');
+    buffer.writeln(
+      '<span class="review-eyebrow">Pull request dashboard</span>',
+    );
+    buffer.writeln('<h1>Review queue</h1>');
+    buffer.writeln('<div class="dashboard-repo-line">');
+    buffer.writeln(
+      '<p class="dashboard-repo">${_escapeHtml('$owner/$repo')}</p>',
+    );
+    buffer.writeln(
+      '<span class="dashboard-source dashboard-source-pending">Private feed pending</span>',
+    );
+    buffer.writeln('</div></div>');
+    buffer.writeln(_repositoryPickerHtml());
+    final heading = installUrl == null
+        ? 'Repository queue is not connected'
+        : 'Install DiffState for this repository';
+    final detail = installUrl == null
+        ? 'GitHub\'s public API cannot access this repository. If it is private, individual pull request links can still work through the existing GitHub App, and this queue will activate when the private PR feed endpoint is deployed.'
+        : 'The private pull request queue needs GitHub App access to this repository.';
+    final action = installUrl == null
+        ? ''
+        : '<a class="dashboard-feed-action" href="${_escapeHtml(installUrl)}" target="_blank" rel="noopener">Install GitHub App</a>';
+    buffer.writeln(
+      '<section class="dashboard-feed-state">'
+      '<span class="review-eyebrow">Backend connection required</span>'
+      '<h2>$heading</h2>'
+      '<p>$detail</p>'
+      '$action'
+      '</section>',
+    );
+    buffer.writeln('</div>');
+    _setHtml(outputElement, buffer.toString());
+    _attachRepositoryPicker();
+    _attachSignOutListener();
+  }
+
+  void _writeDashboardHeader(StringBuffer buffer, ReviewerIdentity identity) {
+    buffer.writeln('<div class="dashboard-header">');
+    buffer.writeln('<div class="dashboard-brand">');
+    buffer.writeln('<span class="brand-mark" aria-hidden="true"></span>');
+    buffer.writeln(
+      '<span class="brand-lockup"><strong>DiffState</strong><small>Review workspace</small></span>',
+    );
+    buffer.writeln('</div>');
+    buffer.writeln('<div class="dashboard-account">');
+    buffer.writeln('<span>Reviewer</span>');
+    buffer.writeln('<strong>${_escapeHtml(identity.displayName)}</strong>');
+    buffer.writeln(
+      '<button id="dashboard-sign-out" aria-label="Sign out ${_escapeHtml(identity.displayName)}">Sign out</button>',
+    );
+    buffer.writeln('</div></div>');
+  }
+
+  String _repositoryPickerHtml({bool compact = false}) {
+    final compactClass = compact ? ' repository-picker-compact' : '';
+    return '<form class="repository-picker$compactClass" id="repository-picker">'
+        '<label for="repository-slug">Repository</label>'
+        '<input id="repository-slug" name="repository" value="${_escapeHtml('$owner/$repo')}" '
+        'autocomplete="off" spellcheck="false" aria-describedby="repository-error">'
+        '<button type="submit">Load</button>'
+        '<span id="repository-error" class="repository-error" role="alert"></span>'
+        '</form>';
+  }
+
+  void _attachRepositoryPicker() {
+    final form = outputElement.querySelector('#repository-picker');
+    final input = outputElement.querySelector(
+      '#repository-slug',
+    ) as web.HTMLInputElement?;
+    final error = outputElement.querySelector('#repository-error');
+    if (form == null || input == null || error == null) return;
+
+    form.addEventListener(
+      'submit',
+      ((web.Event event) {
+        event.preventDefault();
+        final parts = input.value
+            .trim()
+            .split('/')
+            .where((part) => part.isNotEmpty)
+            .toList();
+        if (parts.length != 2) {
+          error.textContent = 'Use owner/repository.';
+          return;
+        }
+        final target = Uri(
+          path: Uri.base.path,
+          queryParameters: {'owner': parts[0], 'repo': parts[1]},
+        );
+        web.window.location.href = target.toString();
+      }).toJS,
+    );
   }
 
   String _emptyTextFor(_PrFilter filter) => switch (filter) {
@@ -282,5 +410,7 @@ class DashboardPage {
   String _escapeHtml(String text) => text
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;');
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
 }

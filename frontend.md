@@ -1,0 +1,190 @@
+# DiffState frontend
+
+This document is the working contract for the browser application in `app/`.
+It records what the frontend owns, the product and engineering standards it
+must preserve, and the data it expects from backend components. Update it when
+a frontend/backend boundary changes.
+
+## Current product surface
+
+- The root route is a pull request dashboard for one selected repository.
+- `?owner=OWNER&repo=REPO` selects the repository whose live open PRs appear.
+- `?owner=OWNER&repo=REPO&pr=NUMBER` opens one real pull request for review.
+- `?demo=agent-context` is the only fixture route. Demo content must never be
+  used as a fallback for the dashboard or a real PR route.
+- `?preview=1` skips persistence for local review QA; it does not replace the
+  requested PR with fixture data.
+- Review state is stored per reviewer through Supabase on authenticated routes.
+- Agent context is supplied by `.diffstate/agent-context.json` at the PR head.
+
+The dashboard currently scopes to one repository at a time. Organization-wide
+or installation-wide aggregation is a future backend and UX decision, not
+something the frontend should approximate with a hardcoded list.
+
+## Frontend ownership
+
+The frontend owns:
+
+- Routing, repository selection, loading states, filters, and review actions.
+- Rendering and responsive behavior across desktop, tablet, and mobile.
+- Public GitHub API adapters and clients for named backend contracts.
+- Parsing and validating backend responses before they reach the UI.
+- Reviewer identity presentation and local Supabase session restoration.
+- The agent-context display model, including provenance, evidence, activity,
+  reasoning summaries, and disagreement signals.
+- Frontend unit tests, browser QA, accessibility, and the release web build.
+
+The frontend does not own GitHub App secrets, installation-token creation,
+database migrations, ingestion jobs, retention policies, or server-side access
+control. Those belong under `supabase/` and ship in separate backend PRs.
+
+## Production data rules
+
+1. Dashboard data must come from GitHub or a documented backend endpoint.
+2. Real review routes must render only the requested owner, repository, and PR.
+3. Empty, unavailable, unauthorized, and not-installed are distinct states.
+4. The UI must never silently substitute demo or stale fixture data.
+5. Repository and reviewer identities must be displayed separately.
+6. External data is untrusted: escape rendered text and validate response shape.
+7. Adapter output stays platform-neutral; GitHub JSON fields do not leak into
+   page rendering classes.
+
+## UI and interaction standards
+
+- Keep the interface operational, dense, and easy to scan. Avoid marketing
+  layouts, decorative cards, and oversized typography inside work surfaces.
+- Preserve the graphite navigation rail, neutral canvas, restrained borders,
+  and established provenance colors.
+- Use compact controls with stable dimensions so loading, filters, badges, and
+  review-state changes do not shift the layout.
+- Use native controls with clear labels, keyboard focus, and meaningful empty
+  or error states. Icon-only controls require an accessible name and tooltip.
+- Do not nest cards. Use full-width bands for page structure and cards only for
+  repeated PR or review items where a boundary is useful.
+- At 390 px, page-level horizontal overflow is not allowed. Code and dense
+  control groups may use their own local scrolling regions.
+- Show concise reasoning summaries and observable events. Never request, store,
+  or display private hidden chain-of-thought.
+
+## Pull request feed contracts
+
+### Public repository
+
+`GitHubAdapter` calls GitHub's live REST API:
+
+`GET /repos/{owner}/{repo}/pulls?state=open&sort=updated&direction=desc`
+
+Every `PullRequestSummary` requires:
+
+- `number`: integer PR number.
+- `title`: non-empty title.
+- `updatedAt`: timestamp used for ordering and recency.
+- `authorLogin`: GitHub login of the PR author.
+- `requestedReviewerLogins`: current requested reviewer logins.
+
+GitHub `404` means missing or private through this unauthenticated path. The
+frontend then tries the private-repository feed instead of showing an empty
+queue.
+
+### Private repository backend required
+
+The frontend is wired to a future Supabase Edge Function named
+`github-app-pull-requests`.
+
+Request:
+
+```json
+{
+  "owner": "akhilsrivatsa",
+  "repo": "diffstate"
+}
+```
+
+Successful response:
+
+```json
+{
+  "pullRequests": [
+    {
+      "number": 10,
+      "title": "feat(frontend): add agent-context review workspace",
+      "updatedAt": "2026-08-29T21:12:26Z",
+      "authorLogin": "Bharath180498",
+      "requestedReviewerLogins": ["reviewer-login"]
+    }
+  ]
+}
+```
+
+Backend requirements:
+
+- Authenticate the DiffState session before accessing the GitHub App.
+- Resolve the installation for exactly the requested owner/repository.
+- Return every open PR, paginated, newest-updated first.
+- Return only the fields above; never return an installation token.
+- Use ISO-8601 UTC timestamps.
+- Return a structured `404` with `error: "not_installed"` and an `installUrl`
+  when the GitHub App is not installed.
+- Distinguish invalid input (`400`), unauthenticated (`401`), unauthorized
+  (`403`), not installed/not found (`404`), and upstream failure (`5xx`).
+
+Until this endpoint is deployed, private repositories show an explicit pending
+state. Individual private PR pages continue to use `github-app-pr-files`.
+
+## Pull request file contract
+
+The existing `github-app-pr-files` function accepts:
+
+```json
+{ "owner": "OWNER", "repo": "REPO", "number": 10 }
+```
+
+It currently returns `files` with `path` and nullable `diffText`. The preferred
+next contract also returns trusted full content for the agent-context manifest,
+or a short-lived backend URL for it. The current frontend can reconstruct a
+newly added manifest from a complete patch, but must reject modified or
+truncated manifests when full content is unavailable.
+
+## Agent context contract
+
+`.diffstate/agent-context.json` is versioned and maps context to a changed file
+and optional start line. The frontend validates the payload and exposes:
+
+- Agent/model identity and capture time.
+- Originating prompt and prompt version.
+- Concise reasoning and outcome summaries.
+- Provenance: agent-generated, human-edited, or mixed.
+- Observable prompt, plan, tool, decision, edit, and check events.
+- Evidence references, confidence, and human/agent disagreements.
+
+Future backend ingestion may persist this shape, but must not fabricate missing
+context or collect private chain-of-thought.
+
+## Required verification
+
+Every frontend PR must run:
+
+```sh
+cd app
+dart format --output=none --set-exit-if-changed lib test web
+dart analyze
+dart test
+dart pub global run webdev build --release
+```
+
+User-facing changes also require browser QA against a real PR plus desktop and
+390 px layouts. Demo-route QA is supplemental and cannot replace real data QA.
+
+## Deployment
+
+GitHub Pages is the production frontend. `.github/workflows/deploy.yml` builds
+and deploys automatically after a push to `master` that changes `app/**` or the
+workflow itself. Documentation-only changes do not deploy. Backend Edge
+Functions are deployed independently and are never deployed by the Pages job.
+
+Current deployment status (2026-08-29): the PR #10 build job succeeded and
+produced a Pages artifact, but deployment failed because GitHub Pages is not
+enabled for the repository. An owner/admin must open repository **Settings >
+Pages**, select **GitHub Actions** as the source, and rerun the failed workflow.
+The account used to create PR #10 can merge but receives `404` for Pages
+settings, so it cannot perform that administrative step.

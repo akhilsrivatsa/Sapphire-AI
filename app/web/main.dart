@@ -1,10 +1,13 @@
 import 'package:web/web.dart' as web;
 import 'package:diffstate/dashboard_page.dart';
 import 'package:diffstate/demo_review.dart';
+import 'package:diffstate/repository_target.dart';
 import 'package:diffstate/review_page.dart';
 
-const _dashboardOwner = 'akhilsrivatsa';
-const _dashboardRepo = 'diffstate';
+const _defaultRepository = RepositoryTarget(
+  owner: 'akhilsrivatsa',
+  repo: 'diffstate',
+);
 
 void main() {
   final outputElement =
@@ -23,22 +26,24 @@ void main() {
     return;
   }
 
-  final owner = params['owner'];
-  final repo = params['repo'];
+  final repository = RepositoryTarget.fromQuery(
+    params,
+    fallback: _defaultRepository,
+  );
   final prNumber = int.tryParse(params['pr'] ?? '');
 
-  if (owner == null || repo == null || prNumber == null) {
+  if (prNumber == null) {
     DashboardPage(
-      owner: _dashboardOwner,
-      repo: _dashboardRepo,
+      owner: repository.owner,
+      repo: repository.repo,
       outputElement: outputElement,
     ).load();
     return;
   }
 
   ReviewPage(
-    owner: owner,
-    repo: repo,
+    owner: repository.owner,
+    repo: repository.repo,
     prNumber: prNumber,
     outputElement: outputElement,
     persistReviewState: params['preview'] != '1',

@@ -7,7 +7,7 @@ import 'code_host.dart';
 /// The only file in the app that's allowed to know GitHub's specific API
 /// shape (URLs, JSON field names). Everything else talks to this through
 /// the plain [CodeHostAdapter] interface instead.
-class GitHubAdapter implements CodeHostAdapter {
+class GitHubAdapter implements CodeHostAdapter, PullRequestFeed {
   /// Fetches every changed file for a pull request from GitHub's public
   /// REST API. Works unauthenticated for public repos, at GitHub's lower
   /// unauthenticated rate limit.
@@ -67,26 +67,38 @@ class GitHubAdapter implements CodeHostAdapter {
   /// (assigned to you, opened by you, or everything) without a separate
   /// API call per filter. Works unauthenticated for public repos, same as
   /// [fetchPullRequestFiles].
-  Future<List<PullRequestSummary>> fetchOpenPullRequests({required String owner, required String repo}) async {
+  @override
+  Future<List<PullRequestSummary>> fetchOpenPullRequests({
+    required String owner,
+    required String repo,
+  }) async {
     final pullRequests = <PullRequestSummary>[];
     var page = 1;
 
     while (true) {
-      final uri = Uri.parse('https://api.github.com/repos/$owner/$repo/pulls').replace(
-        queryParameters: {
-          'state': 'open',
-          'sort': 'updated',
-          'direction': 'desc',
-          'per_page': '100',
-          'page': '$page',
-        },
+      final uri = Uri.parse('https://api.github.com/repos/$owner/$repo/pulls')
+          .replace(
+            queryParameters: {
+              'state': 'open',
+              'sort': 'updated',
+              'direction': 'desc',
+              'per_page': '100',
+              'page': '$page',
+            },
+          );
+      final res = await http.get(
+        uri,
+        headers: {'Accept': 'application/vnd.github+json'},
       );
-      final res = await http.get(uri, headers: {'Accept': 'application/vnd.github+json'});
+      if (res.statusCode == 404) {
+        throw const RepoNotFoundOrPrivate();
+      }
       if (res.statusCode != 200) {
         throw Exception('GitHub API error ${res.statusCode}: ${res.body}');
       }
 
-      final pageItems = (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+      final pageItems = (jsonDecode(res.body) as List)
+          .cast<Map<String, dynamic>>();
       pullRequests.addAll(
         pageItems.map(
           (item) => PullRequestSummary(
