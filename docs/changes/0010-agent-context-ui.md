@@ -1,4 +1,4 @@
-# PR #9: Agent context review experience (phase 11A)
+# PR #10: Agent context review experience (phase 11A)
 
 ## What problem this solves
 
@@ -32,6 +32,8 @@ This change builds the first review experience for that information. It delibera
 
 No backend implementation changes are included. This PR does not modify `supabase/migrations/` or `supabase/functions/`. Agent context is currently supplied through the versioned repository sidecar; any future ingestion API, retention policy, or database schema will be implemented and reviewed in a separate backend PR.
 
+For private PRs, the frontend can read a complete manifest when it is newly added because GitHub includes the whole file in the patch. Supporting modified or truncated manifests requires a separate backend change that returns trusted manifest content through the GitHub App function.
+
 ## How it fits together
 
 The review page owns a map from section id to `AgentContext`. The demo route fills it directly with local fixture data. Real PRs populate it by parsing the repository-owned manifest and translating file/line references into the stable IDs of the fetched diff chunks.
@@ -43,7 +45,7 @@ This keeps the phase 11A frontend contract useful for the next phase without pre
 ## What was actually tested
 
 - `dart analyze` with no issues.
-- `dart test`: 25 tests passed, including manifest mapping and validation, CORS-safe GitHub raw URL handling, agent-context filters, reviewer identity fallbacks and avatar validation, and the existing tree-sitter tests.
+- `dart test`: 27 tests passed, including manifest mapping, private-PR patch fallback and validation, CORS-safe GitHub raw URL handling, agent-context filters, reviewer identity fallbacks and avatar validation, and the existing tree-sitter tests.
 - `webdev build --release` completed successfully.
 - Compiled app tested in the in-app browser at the default 1280 x 720 viewport, 1024 x 768, and 390 x 844.
 - Verified all four filters, including automatic drawer closure when the selected section is filtered out.

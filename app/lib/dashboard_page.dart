@@ -1,8 +1,11 @@
 import 'dart:js_interop';
+
 import 'package:web/web.dart' as web;
+
 import 'adapters/code_host.dart';
 import 'adapters/github_adapter.dart';
 import 'auth.dart';
+import 'reviewer_identity.dart';
 import 'supabase_client.dart';
 
 /// Sets an element's HTML content. Duplicated from `review_page.dart`
@@ -40,7 +43,11 @@ class DashboardPage {
   String? _username;
   _PrFilter _filter = _PrFilter.all;
 
-  DashboardPage({required this.owner, required this.repo, required this.outputElement});
+  DashboardPage({
+    required this.owner,
+    required this.repo,
+    required this.outputElement,
+  });
 
   /// Handles a returning sign-in redirect if there is one, then either
   /// shows a sign-in prompt or loads and renders the PR list.
@@ -51,7 +58,9 @@ class DashboardPage {
       await restoreSession();
       await handleAuthRedirect();
     } catch (e) {
-      _renderCentered('<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>');
+      _renderCentered(
+        '<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>',
+      );
       return;
     }
 
@@ -61,7 +70,8 @@ class DashboardPage {
     }
 
     final metadata = supabase.auth.currentUser?.userMetadata;
-    _username = (metadata?['user_name'] ?? metadata?['preferred_username']) as String?;
+    _username =
+        (metadata?['user_name'] ?? metadata?['preferred_username']) as String?;
     if (_username == null) {
       _renderCentered(
         '<p class="error">Could not read your GitHub username from sign-in. Try signing in again.</p>',
@@ -70,9 +80,14 @@ class DashboardPage {
     }
 
     try {
-      _pullRequests = await GitHubAdapter().fetchOpenPullRequests(owner: owner, repo: repo);
+      _pullRequests = await GitHubAdapter().fetchOpenPullRequests(
+        owner: owner,
+        repo: repo,
+      );
     } catch (e) {
-      _renderCentered('<p class="error">Failed to load pull requests: ${_escapeHtml(e.toString())}</p>');
+      _renderCentered(
+        '<p class="error">Failed to load pull requests: ${_escapeHtml(e.toString())}</p>',
+      );
       return;
     }
 
@@ -88,7 +103,7 @@ class DashboardPage {
   /// pull requests are being fetched.
   String _loadingCard() {
     return '<div class="loading-card">'
-        '<div class="brand-mark brand-mark-lg">◆</div>'
+        '<span class="brand-mark" aria-hidden="true"></span>'
         '<div class="spinner"></div>'
         '</div>';
   }
@@ -96,16 +111,29 @@ class DashboardPage {
   void _renderSignInPrompt() {
     _setHtml(
       outputElement,
-      '<div class="centered-screen">'
+      '<div class="centered-screen auth-screen">'
+      '<div class="auth-brand">'
+      '<span class="brand-mark" aria-hidden="true"></span>'
+      '<span class="brand-lockup"><strong>DiffState</strong><small>Review workspace</small></span>'
+      '</div>'
       '<div class="sign-in-card">'
-      '<div class="brand-mark brand-mark-lg">◆</div>'
-      '<h1>DiffState</h1>'
-      '<p>Sign in with GitHub to see pull requests in ${_escapeHtml('$owner/$repo')}</p>'
-      '<button id="sign-in-btn">Sign in with GitHub</button>'
+      '<span class="auth-kicker"><i></i>Pull request dashboard</span>'
+      '<h1>Continue to your review queue</h1>'
+      '<p class="auth-intro">Use your GitHub identity to load pull requests assigned to you.</p>'
+      '<div class="auth-review-target">'
+      '<span>Repository</span>'
+      '<strong>${_escapeHtml('$owner/$repo')}</strong>'
+      '</div>'
+      '<button id="sign-in-btn">Continue with GitHub</button>'
+      '<div class="auth-permission-note">'
+      '<span class="auth-permission-dot"></span>'
+      '<span><strong>Identity only</strong>No repository permissions requested</span>'
+      '</div>'
       '</div>'
       '</div>',
     );
-    final button = outputElement.querySelector('#sign-in-btn') as web.HTMLButtonElement;
+    final button =
+        outputElement.querySelector('#sign-in-btn') as web.HTMLButtonElement;
     button.addEventListener(
       'click',
       ((web.Event _) {
@@ -122,30 +150,64 @@ class DashboardPage {
       case _PrFilter.all:
         return _pullRequests;
       case _PrFilter.needsReview:
-        return _pullRequests.where((pr) => pr.requestedReviewerLogins.contains(_username)).toList();
+        return _pullRequests
+            .where((pr) => pr.requestedReviewerLogins.contains(_username))
+            .toList();
       case _PrFilter.submitted:
-        return _pullRequests.where((pr) => pr.authorLogin == _username).toList();
+        return _pullRequests
+            .where((pr) => pr.authorLogin == _username)
+            .toList();
     }
   }
 
   void _render() {
+    final user = supabase.auth.currentUser!;
+    final identity = ReviewerIdentity.fromMetadata(
+      metadata: user.userMetadata,
+      email: user.email,
+    );
     final buffer = StringBuffer();
     buffer.writeln('<div class="dashboard-shell">');
     buffer.writeln('<div class="dashboard-header">');
-    buffer.writeln('<span class="brand-mark">◆</span> DiffState');
-    buffer.writeln('<div class="dashboard-repo">${_escapeHtml('$owner/$repo')}</div>');
+    buffer.writeln('<div class="dashboard-brand">');
+    buffer.writeln('<span class="brand-mark" aria-hidden="true"></span>');
+    buffer.writeln(
+      '<span class="brand-lockup"><strong>DiffState</strong><small>Review workspace</small></span>',
+    );
+    buffer.writeln('</div>');
+    buffer.writeln('<div class="dashboard-account">');
+    buffer.writeln('<span>Reviewer</span>');
+    buffer.writeln('<strong>${_escapeHtml(identity.displayName)}</strong>');
+    buffer.writeln(
+      '<button id="dashboard-sign-out" aria-label="Sign out ${_escapeHtml(identity.displayName)}">Sign out</button>',
+    );
+    buffer.writeln('</div>');
+    buffer.writeln('</div>');
+
+    buffer.writeln('<div class="dashboard-heading">');
+    buffer.writeln(
+      '<span class="review-eyebrow">Pull request dashboard</span>',
+    );
+    buffer.writeln('<h1>Review queue</h1>');
+    buffer.writeln(
+      '<p class="dashboard-repo">${_escapeHtml('$owner/$repo')}</p>',
+    );
     buffer.writeln('</div>');
 
     buffer.writeln('<div class="dashboard-filters">');
     for (final filter in _PrFilter.values) {
       final activeClass = filter == _filter ? 'dashboard-filter-active' : '';
-      buffer.writeln('<button class="dashboard-filter $activeClass" data-filter="${filter.name}">${filter.label}</button>');
+      buffer.writeln(
+        '<button class="dashboard-filter $activeClass" data-filter="${filter.name}">${filter.label}</button>',
+      );
     }
     buffer.writeln('</div>');
 
     final visible = _visiblePullRequests;
     if (visible.isEmpty) {
-      buffer.writeln('<p class="dashboard-empty">${_escapeHtml(_emptyTextFor(_filter))}</p>');
+      buffer.writeln(
+        '<p class="dashboard-empty">${_escapeHtml(_emptyTextFor(_filter))}</p>',
+      );
     } else {
       buffer.writeln('<div class="pr-list">');
       for (final pr in visible) {
@@ -164,12 +226,14 @@ class DashboardPage {
     buffer.writeln('</div>');
     _setHtml(outputElement, buffer.toString());
     _attachFilterListeners();
+    _attachSignOutListener();
   }
 
   String _emptyTextFor(_PrFilter filter) => switch (filter) {
     _PrFilter.all => 'No open pull requests here right now.',
     _PrFilter.needsReview => 'Nothing waiting on your review right now.',
-    _PrFilter.submitted => "You don't have any open pull requests here right now.",
+    _PrFilter.submitted =>
+      "You don't have any open pull requests here right now.",
   };
 
   /// Wires up the filter tabs. Switching filters only changes which of
@@ -178,7 +242,9 @@ class DashboardPage {
     final buttons = outputElement.querySelectorAll('button.dashboard-filter');
     for (var i = 0; i < buttons.length; i++) {
       final button = buttons.item(i) as web.HTMLButtonElement;
-      final filter = _PrFilter.values.byName(button.getAttribute('data-filter')!);
+      final filter = _PrFilter.values.byName(
+        button.getAttribute('data-filter')!,
+      );
       button.addEventListener(
         'click',
         ((web.Event _) {
@@ -187,6 +253,19 @@ class DashboardPage {
         }).toJS,
       );
     }
+  }
+
+  void _attachSignOutListener() {
+    final button = outputElement.querySelector('#dashboard-sign-out');
+    if (button == null) return;
+    button.addEventListener(
+      'click',
+      ((web.Event _) {
+        signOutOfDiffState().then((_) {
+          _renderSignInPrompt();
+        });
+      }).toJS,
+    );
   }
 
   /// A short "how long ago" label for a timestamp, e.g. "3h ago" -- plain
@@ -200,6 +279,8 @@ class DashboardPage {
     return '${elapsed.inDays}d ago';
   }
 
-  String _escapeHtml(String text) =>
-      text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  String _escapeHtml(String text) => text
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
 }

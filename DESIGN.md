@@ -39,7 +39,7 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
     - Detect sections where no human review actually happened at all (a real gap, not just "unreviewed in DiffState" — could include work that shipped without ever being looked at).
     - Show the originating AI prompt as an overlay/annotation directly on the relevant code, so a reviewer doesn't have to go dig through a separate chat log to find why something was written this way.
     - Parse the AI conversation to detect disagreement moments — where the human rejected or corrected what the AI proposed and asked for something different — since that's a stronger signal than a block that was accepted as-is.
-    - Present concise, agent-provided reasoning summaries and observable activity (prompts, plans, tool calls, decisions, edits, and checks), not private hidden chain-of-thought. Phase 11A surfaces this in a responsive context drawer and adds queue filters for agent changes, human edits, and disagreements. See `docs/changes/0009-agent-context-ui.md`.
+    - Present concise, agent-provided reasoning summaries and observable activity (prompts, plans, tool calls, decisions, edits, and checks), not private hidden chain-of-thought. Phase 11A surfaces this in a responsive context drawer and adds queue filters for agent changes, human edits, and disagreements. See `docs/changes/0010-agent-context-ui.md`.
 
 ### Explicitly out of scope for v0
 

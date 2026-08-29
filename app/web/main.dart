@@ -1,8 +1,10 @@
-import 'dart:js_interop';
-
 import 'package:web/web.dart' as web;
+import 'package:diffstate/dashboard_page.dart';
 import 'package:diffstate/demo_review.dart';
 import 'package:diffstate/review_page.dart';
+
+const _dashboardOwner = 'akhilsrivatsa';
+const _dashboardRepo = 'diffstate';
 
 void main() {
   final outputElement =
@@ -26,8 +28,11 @@ void main() {
   final prNumber = int.tryParse(params['pr'] ?? '');
 
   if (owner == null || repo == null || prNumber == null) {
-    outputElement.innerHTML = '<p>Open this page with <code>?owner=...&amp;repo=...&amp;pr=...</code> in the URL.</p>'
-        .toJS;
+    DashboardPage(
+      owner: _dashboardOwner,
+      repo: _dashboardRepo,
+      outputElement: outputElement,
+    ).load();
     return;
   }
 

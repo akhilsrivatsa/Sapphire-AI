@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:diffstate/adapters/code_host.dart';
 import 'package:diffstate/agent_context.dart';
 import 'package:diffstate/agent_context_manifest.dart';
 import 'package:diffstate/models.dart';
@@ -84,6 +85,36 @@ void main() {
         {
           chunk.filePath: [chunk],
         },
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('loads a newly added manifest from its real PR patch', () async {
+    final manifest = jsonEncode({
+      'version': 1,
+      'sections': [_entry(filePath: chunk.filePath, startLine: 1)],
+    });
+    final manifestLines = const LineSplitter().convert(manifest);
+    final patch = [
+      '@@ -0,0 +1,${manifestLines.length} @@',
+      ...manifestLines.map((line) => '+$line'),
+    ].join('\n');
+
+    final contexts = await loadAgentContextManifest(
+      [ChangedFile(path: agentContextManifestPath, diffText: patch)],
+      {
+        chunk.filePath: [chunk],
+      },
+    );
+
+    expect(contexts, contains('greeting-section'));
+  });
+
+  test('rejects modified manifests when full content is unavailable', () {
+    expect(
+      () => materializeAddedFileFromPatch(
+        '@@ -1,2 +1,2 @@\n-{"version": 0}\n+{"version": 1}',
       ),
       throwsFormatException,
     );

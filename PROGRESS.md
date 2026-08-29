@@ -28,7 +28,7 @@
 
 ## In flight
 - **Merge-from-DiffState**: code written (GitHub App adapter method, review-page UI with a confirm step and a "every section reviewed, none Needs changes" gate, a new Supabase Edge Function, a shared JWT/installation-token helper module) but not yet committed to its own branch. Needs two manual steps before it can even be tested: the GitHub App's "Pull requests" permission needs to go from read-only to read & write (and existing installations re-approved), and the Edge Functions need deploying via the Supabase CLI. Not started on those steps yet.
-- **Phase 11A agent context UI** (`codex/agent-context-ui`): frontend contract for provenance, prompt versions, concise reasoning summaries, evidence, and observable activity; queue filters for agent changes/human edits/disagreements; responsive context drawer; and a network-free `?demo=agent-context` route. Capture, storage, and real-PR wiring remain separate future work. See `docs/changes/0009-agent-context-ui.md`.
+- **Phase 11A agent context UI** (`codex/agent-context-ui`): frontend contract for provenance, prompt versions, concise reasoning summaries, evidence, and observable activity; queue filters for agent changes/human edits/disagreements; responsive context drawer; and a network-free `?demo=agent-context` route. Capture, storage, and real-PR wiring remain separate future work. See `docs/changes/0010-agent-context-ui.md`.
 
 ## Parked (deliberate, not forgotten)
 - **GitLab**: explicitly dropped, not deferred — decided to focus on GitHub only. `CodeHostAdapter` still architecturally supports adding it later if that ever changes.

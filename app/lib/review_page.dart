@@ -90,6 +90,7 @@ class ReviewPage {
 
     if (persistReviewState) {
       try {
+        await restoreSession();
         await handleAuthRedirect();
       } catch (e) {
         _renderCentered(

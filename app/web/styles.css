@@ -1408,6 +1408,17 @@ pre.diff div {
   animation: spin 700ms linear infinite;
 }
 
+.loading-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+.loading-card .spinner {
+  margin: 0;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -1595,6 +1606,193 @@ pre.diff div {
   color: var(--faint);
   font-size: 9.5px;
   line-height: 1.55;
+}
+
+/* Assigned pull request dashboard */
+
+.dashboard-shell {
+  width: min(100%, 1040px);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 28px 34px 72px;
+}
+
+.dashboard-header {
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.dashboard-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dashboard-brand .brand-mark {
+  border-color: #8c9b91;
+}
+
+.dashboard-account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 10px;
+  text-align: right;
+}
+
+.dashboard-account span {
+  color: var(--faint);
+  font-size: 8px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.dashboard-account strong {
+  grid-column: 1;
+  overflow: hidden;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-account button {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  min-height: 28px;
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 600 9px 'Inter', sans-serif;
+  cursor: pointer;
+}
+
+.dashboard-account button:hover {
+  border-color: #98a39b;
+  color: var(--ink);
+}
+
+.dashboard-heading {
+  margin: 64px 0 26px;
+}
+
+.dashboard-heading h1 {
+  margin: 4px 0;
+  font-size: 29px;
+  line-height: 1.2;
+}
+
+.dashboard-repo {
+  margin: 0;
+  color: var(--muted);
+  font: 500 11px 'JetBrains Mono', monospace;
+}
+
+.dashboard-filters {
+  display: inline-flex;
+  gap: 1px;
+  margin-bottom: 18px;
+  padding: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: #e8ebe7;
+}
+
+.dashboard-filter {
+  min-height: 31px;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 10.5px 'Inter', sans-serif;
+  cursor: pointer;
+}
+
+.dashboard-filter:hover {
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--ink);
+}
+
+.dashboard-filter-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(18, 23, 19, 0.08);
+}
+
+.dashboard-empty {
+  margin: 0;
+  padding: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  text-align: center;
+}
+
+.pr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.pr-list-item {
+  position: relative;
+  display: grid;
+  min-height: 58px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.pr-list-item::before {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: -1px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  content: '';
+}
+
+.pr-list-item:hover {
+  border-color: #aeb8b0;
+  box-shadow: 0 7px 22px rgba(20, 27, 22, 0.06);
+}
+
+.pr-list-item:hover::before {
+  background: var(--signal);
+}
+
+.pr-list-number,
+.pr-list-updated {
+  color: var(--faint);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+}
+
+.pr-list-title {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Responsive drawer */
@@ -1791,6 +1989,24 @@ pre.diff div {
     width: 100%;
     max-width: 560px;
   }
+
+  .dashboard-shell {
+    padding: 18px 16px 48px;
+  }
+
+  .dashboard-heading {
+    margin-top: 42px;
+  }
+
+  .dashboard-filters {
+    display: flex;
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  .dashboard-filter {
+    flex: 1 0 auto;
+  }
 }
 
 @media (max-width: 520px) {
@@ -1846,5 +2062,22 @@ pre.diff div {
 
   .auth-review-target code {
     margin-top: 3px;
+  }
+
+  .dashboard-brand .brand-lockup small,
+  .dashboard-account span {
+    display: none;
+  }
+
+  .dashboard-account strong {
+    grid-row: 1 / 3;
+  }
+
+  .pr-list-item {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .pr-list-updated {
+    grid-column: 2;
   }
 }

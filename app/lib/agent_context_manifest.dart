@@ -17,15 +17,50 @@ Future<Map<String, AgentContext>> loadAgentContextManifest(
   );
   if (manifestFiles.isEmpty) return {};
 
-  final rawContentUrl = manifestFiles.first.rawContentUrl;
-  if (rawContentUrl == null) {
+  final manifestFile = manifestFiles.first;
+  final rawContentUrl = manifestFile.rawContentUrl;
+  final source = rawContentUrl != null
+      ? await fetchRawContent(rawContentUrl)
+      : materializeAddedFileFromPatch(manifestFile.diffText);
+  return parseAgentContextManifest(source, chunksByFilePath);
+}
+
+/// Reconstructs a complete newly added file from GitHub's unified diff.
+///
+/// Private-PR file metadata currently arrives through the GitHub App without
+/// a raw-content URL. A new manifest is still complete in its patch, so it can
+/// be read without expanding the backend contract. Modified, deleted, or
+/// truncated patches are rejected because they are not authoritative content.
+String materializeAddedFileFromPatch(String? patch) {
+  if (patch == null || patch.isEmpty) {
     throw const FormatException(
       'Agent context manifest content is unavailable for this PR.',
     );
   }
 
-  final source = await fetchRawContent(rawContentUrl);
-  return parseAgentContextManifest(source, chunksByFilePath);
+  final lines = const LineSplitter().convert(patch);
+  if (lines.isEmpty ||
+      !RegExp(r'^@@ -0,0 \+1(?:,\d+)? @@').hasMatch(lines.first)) {
+    throw const FormatException(
+      'Agent context manifest must be fetched as full file content.',
+    );
+  }
+
+  final content = <String>[];
+  for (final line in lines.skip(1)) {
+    if (line.startsWith('@@') || line.startsWith('-') || line.startsWith(' ')) {
+      throw const FormatException(
+        'Agent context manifest patch is incomplete or not newly added.',
+      );
+    }
+    if (line == r'\ No newline at end of file') continue;
+    if (!line.startsWith('+')) {
+      throw const FormatException('Invalid agent context manifest patch.');
+    }
+    content.add(line.substring(1));
+  }
+
+  return content.join('\n');
 }
 
 /// Parses manifest entries and keys each context by its matching diff chunk.
