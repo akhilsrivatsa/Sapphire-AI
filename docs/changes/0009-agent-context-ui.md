@@ -1,0 +1,45 @@
+# PR #9: Agent context review experience (phase 11A)
+
+## What problem this solves
+
+A plain diff shows what changed but loses the useful context from the agent session that produced it. Reviewers cannot tell which code was accepted directly from an agent, which parts a human edited, what prompt initiated the work, which sources supported a decision, or where the human and agent disagreed.
+
+This change builds the first review experience for that information. It deliberately presents concise reasoning summaries and observable activity rather than private hidden chain-of-thought.
+
+## What changed
+
+**Agent context model**: `app/lib/agent_context.dart` defines the frontend contract for provenance, prompt versions, reasoning and outcome summaries, evidence, and a chronological activity timeline. It also defines the four queue filters and keeps their matching logic independent from the DOM.
+
+**Interactive review queue**: sections with captured context now show provenance directly above the diff: Agent generated, Human edited, or Agent + human. Disagreements get a separate amber signal. The queue can be filtered to all changes, agent-backed changes, human-edited changes, or disagreement moments.
+
+**Context drawer**: selecting Agent context opens a right-side workspace containing the originating prompt, a concise reasoning summary, the resulting behavior, confidence, evidence, and meaningful prompt/plan/tool/decision/edit/check events. On narrower screens it becomes an overlay; on phones it uses the full viewport.
+
+**Local demo route**: `?demo=agent-context` renders a realistic five-section checkout PR without GitHub, Supabase, or authentication. It uses the same review page and event listeners as the production route, while keeping review decisions in memory. Real PRs do not display invented context; they remain unchanged until a capture source supplies this model.
+
+**Responsive pass**: the existing review workspace now has mobile behavior for the sidebar, file navigation, filters, diff cards, action controls, and agent drawer. The page itself has no horizontal overflow at 390 px; intentionally wide controls and code use their own local scrolling regions.
+
+## How it fits together
+
+The review page owns a map from section id to `AgentContext`. A real PR currently leaves this map empty. The demo route fills it with local fixture data, so the UI can be evaluated before committing to a capture source or database schema.
+
+Selecting a filter calls the pure `matchesAgentContextFilter()` function and re-renders the same section list. Selecting Agent context stores one open section id and re-renders with its drawer. Review status controls continue to use the existing persistence path for real PRs; demo mode explicitly disables those writes.
+
+This keeps the phase 11A frontend contract useful for the next phase without pretending capture already exists. An editor extension, agent event export, or server-side ingest can later populate the same shape.
+
+## What was actually tested
+
+- `dart analyze` with no issues.
+- `dart test`: 15 tests passed, including five new filter/model tests and the existing ten tree-sitter tests.
+- `webdev build --release` completed successfully.
+- Compiled app tested in the in-app browser at the default 1280 x 720 viewport, 1024 x 768, and 390 x 844.
+- Verified all four filters, including automatic drawer closure when the selected section is filtered out.
+- Verified the disagreement drawer includes the human correction and final decision context.
+- Verified review status updates while the context drawer is open.
+- Verified prompt expand/collapse, close button, tablet backdrop close, mobile full-screen drawer, and no page-level horizontal overflow on mobile.
+
+## Deliberately not included
+
+- No database migration or Supabase persistence for agent context.
+- No listener or importer for an editor or agent chat session.
+- No raw chain-of-thought storage or display.
+- No fabricated agent context on real GitHub PRs.

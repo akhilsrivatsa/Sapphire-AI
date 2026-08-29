@@ -13,6 +13,12 @@ dart pub global activate webdev
 webdev serve
 ```
 
+The local agent-context UI can be opened without authentication or network data at:
+
+```
+http://127.0.0.1:8080/?demo=agent-context
+```
+
 To build a production version ready for deployment,
 use the `webdev build` command:
 
