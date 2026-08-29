@@ -50,4 +50,49 @@ class GitHubAdapter implements CodeHostAdapter {
 
     return files;
   }
+
+  /// Finds open pull requests in one repo where review was requested from
+  /// [username], using GitHub's search API. Works unauthenticated for
+  /// public repos, same as [fetchPullRequestFiles].
+  Future<List<PullRequestSummary>> fetchAssignedPullRequests({
+    required String owner,
+    required String repo,
+    required String username,
+  }) {
+    return _searchPullRequests('repo:$owner/$repo is:pr is:open review-requested:$username');
+  }
+
+  /// Finds open pull requests in one repo opened by [username].
+  Future<List<PullRequestSummary>> fetchAuthoredPullRequests({
+    required String owner,
+    required String repo,
+    required String username,
+  }) {
+    return _searchPullRequests('repo:$owner/$repo is:pr is:open author:$username');
+  }
+
+  /// Runs one GitHub search-API query for pull requests, newest-updated
+  /// first. Shared by [fetchAssignedPullRequests] and
+  /// [fetchAuthoredPullRequests] -- same request/response shape, only the
+  /// search qualifiers differ.
+  Future<List<PullRequestSummary>> _searchPullRequests(String query) async {
+    final uri = Uri.parse('https://api.github.com/search/issues').replace(
+      queryParameters: {'q': query, 'sort': 'updated', 'order': 'desc'},
+    );
+    final res = await http.get(uri, headers: {'Accept': 'application/vnd.github+json'});
+    if (res.statusCode != 200) {
+      throw Exception('GitHub search API error ${res.statusCode}: ${res.body}');
+    }
+
+    final items = (jsonDecode(res.body)['items'] as List).cast<Map<String, dynamic>>();
+    return items
+        .map(
+          (item) => PullRequestSummary(
+            number: item['number'] as int,
+            title: item['title'] as String,
+            updatedAt: DateTime.parse(item['updated_at'] as String),
+          ),
+        )
+        .toList();
+  }
 }

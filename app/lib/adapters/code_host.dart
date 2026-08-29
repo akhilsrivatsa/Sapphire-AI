@@ -21,6 +21,17 @@ class ChangedFile {
   ChangedFile({required this.path, this.diffText, this.rawContentUrl});
 }
 
+/// Just enough about one pull/merge request to list it and link to it --
+/// not the full detail `ChangedFile` carries, since a list of many PRs
+/// shouldn't need to fetch every file in every one of them.
+class PullRequestSummary {
+  final int number;
+  final String title;
+  final DateTime updatedAt;
+
+  PullRequestSummary({required this.number, required this.title, required this.updatedAt});
+}
+
 /// What every code-hosting platform has to implement in order to be
 /// supported. GitHub is the only implementation right now; GitLab later
 /// just means writing a second class that implements this same interface.
