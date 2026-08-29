@@ -28,11 +28,12 @@
 
 ## In flight
 - **Merge-from-DiffState**: code written (GitHub App adapter method, review-page UI with a confirm step and a "every section reviewed, none Needs changes" gate, a new Supabase Edge Function, a shared JWT/installation-token helper module) but not yet committed to its own branch. Needs two manual steps before it can even be tested: the GitHub App's "Pull requests" permission needs to go from read-only to read & write (and existing installations re-approved), and the Edge Functions need deploying via the Supabase CLI. Not started on those steps yet.
+- **Phase 11A agent context UI** (`codex/agent-context-ui`): frontend contract for provenance, prompt versions, concise reasoning summaries, evidence, and observable activity; queue filters for agent changes/human edits/disagreements; responsive context drawer; and a network-free `?demo=agent-context` route. Capture, storage, and real-PR wiring remain separate future work. See `docs/changes/0010-agent-context-ui.md`.
 
 ## Parked (deliberate, not forgotten)
 - **GitLab**: explicitly dropped, not deferred — decided to focus on GitHub only. `CodeHostAdapter` still architecturally supports adding it later if that ever changes.
 - **Multi-reviewer visibility**: decided against for v0 — review state stays private per reviewer.
-- **AI context capture** (phase 11, DESIGN.md): fleshed out in detail (chat-listening, AI-vs-human-edit provenance, prompt versioning, unreviewed-work detection, inline prompt overlays, disagreement detection), but needs a design pass (where capture happens, which agent/editor first) before any building starts. Not sequenced yet.
+- **AI context capture backend** (phase 11, DESIGN.md): the frontend experience is now defined in phase 11A, but chat listening/import, storage, AI-vs-human edit detection, and real-PR wiring still need a design decision on which agent/editor to support first.
 
 ## Renamed along the way
 - `Hunk` → `DiffChunk`, `anchorHash` → `stableId`, `patch` → `diffText` (jargon cleanup)

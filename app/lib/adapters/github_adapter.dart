@@ -1,5 +1,7 @@
 import 'dart:convert';
+
 import 'package:http/http.dart' as http;
+
 import 'code_host.dart';
 
 /// The only file in the app that's allowed to know GitHub's specific API
@@ -14,7 +16,11 @@ class GitHubAdapter implements CodeHostAdapter {
   /// pages until it gets a page with fewer than 100 (meaning there are no
   /// more left).
   @override
-  Future<List<ChangedFile>> fetchPullRequestFiles(String owner, String repo, int number) async {
+  Future<List<ChangedFile>> fetchPullRequestFiles(
+    String owner,
+    String repo,
+    int number,
+  ) async {
     final files = <ChangedFile>[];
     var page = 1;
 
@@ -22,7 +28,10 @@ class GitHubAdapter implements CodeHostAdapter {
       final uri = Uri.parse(
         'https://api.github.com/repos/$owner/$repo/pulls/$number/files?per_page=100&page=$page',
       );
-      final res = await http.get(uri, headers: {'Accept': 'application/vnd.github+json'});
+      final res = await http.get(
+        uri,
+        headers: {'Accept': 'application/vnd.github+json'},
+      );
       if (res.statusCode == 404) {
         // Unauthenticated requests get a 404 both for a repo that truly
         // doesn't exist and for one that exists but is private — GitHub
@@ -33,13 +42,14 @@ class GitHubAdapter implements CodeHostAdapter {
         throw Exception('GitHub API error ${res.statusCode}: ${res.body}');
       }
 
-      final filesInThisPage = (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+      final filesInThisPage = (jsonDecode(res.body) as List)
+          .cast<Map<String, dynamic>>();
       files.addAll(
         filesInThisPage.map(
           (f) => ChangedFile(
             path: f['filename'] as String,
             diffText: f['patch'] as String?,
-            rawContentUrl: f['raw_url'] as String?,
+            rawContentUrl: corsSafeGitHubRawUrl(f['raw_url'] as String?),
           ),
         ),
       );
@@ -98,4 +108,22 @@ class GitHubAdapter implements CodeHostAdapter {
 
     return pullRequests;
   }
+}
+
+/// Converts GitHub's redirecting raw URL into its CORS-enabled equivalent.
+String? corsSafeGitHubRawUrl(String? rawUrl) {
+  if (rawUrl == null) return null;
+  final uri = Uri.tryParse(rawUrl);
+  if (uri == null || uri.host != 'github.com') return rawUrl;
+
+  final segments = uri.pathSegments;
+  if (segments.length < 5 || segments[2] != 'raw') return rawUrl;
+  final owner = segments[0];
+  final repo = segments[1];
+  final ref = segments[3];
+  final filePath = segments.skip(4).join('/');
+  return Uri.https(
+    'raw.githubusercontent.com',
+    '$owner/$repo/$ref/$filePath',
+  ).toString();
 }

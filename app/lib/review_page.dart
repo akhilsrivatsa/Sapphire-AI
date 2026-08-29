@@ -1,12 +1,18 @@
 import 'dart:js_interop';
+
 import 'package:web/web.dart' as web;
+
 import 'adapters/code_host.dart';
 import 'adapters/github_adapter.dart';
 import 'adapters/github_app_adapter.dart';
+import 'agent_context.dart';
+import 'agent_context_manifest.dart';
 import 'auth.dart';
+import 'demo_review.dart';
 import 'diff.dart';
 import 'models.dart';
 import 'persistence.dart';
+import 'reviewer_identity.dart';
 import 'supabase_client.dart';
 import 'tree_sitter/pr_analysis.dart';
 
@@ -31,6 +37,7 @@ class ReviewPage {
   final String repo;
   final int prNumber;
   final web.HTMLElement outputElement;
+  final bool persistReviewState;
 
   List<Section> _sections = [];
 
@@ -40,39 +47,67 @@ class ReviewPage {
   /// needed to render it here, in this page, right now.
   final Map<String, String> _diffTextBySectionId = {};
 
+  /// Captured agent activity keyed to the section it produced or changed.
+  final Map<String, AgentContext> _agentContextBySectionId = {};
+
   /// Which folder groups are currently collapsed, by folder path. Persists
   /// across re-renders — re-rendering happens on every status change, and
   /// collapsing a group shouldn't reset just because you reviewed
   /// something in a different one.
   final Set<String> _collapsedGroups = {};
 
+  AgentContextFilter _agentContextFilter = AgentContextFilter.all;
+  String? _openAgentContextSectionId;
+  String? _accountError;
+  int _activeFileIndex = 0;
+
   ReviewPage({
     required this.owner,
     required this.repo,
     required this.prNumber,
     required this.outputElement,
+    this.persistReviewState = true,
   });
+
+  /// Loads a network-free review fixture through the same UI as a real PR.
+  /// Review decisions stay in memory and are reset on page refresh.
+  void loadDemo(DemoReviewData data) {
+    _sections = data.sections;
+    _diffTextBySectionId
+      ..clear()
+      ..addAll(data.diffTextBySectionId);
+    _agentContextBySectionId
+      ..clear()
+      ..addAll(data.agentContextBySectionId);
+    _render();
+  }
 
   /// Handles a returning sign-in redirect if there is one, then either
   /// shows a sign-in prompt or loads the PR, builds the section list, and
   /// renders the page.
   Future<void> load() async {
-    _renderCentered(_loadingCard());
+    _renderCentered('<div class="spinner"></div>');
 
-    try {
-      await restoreSession();
-      await handleAuthRedirect();
-    } catch (e) {
-      _renderCentered('<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>');
-      return;
+    if (persistReviewState) {
+      try {
+        await restoreSession();
+        await handleAuthRedirect();
+      } catch (e) {
+        _renderCentered(
+          '<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>',
+        );
+        return;
+      }
+
+      if (supabase.auth.currentSession == null) {
+        _renderSignInPrompt();
+        return;
+      }
     }
 
-    if (supabase.auth.currentSession == null) {
-      _renderSignInPrompt();
-      return;
-    }
-
-    _renderCentered(_loadingCard(subtitle: 'Loading ${_escapeHtml('$owner/$repo')} #$prNumber…'));
+    _renderCentered(
+      '<div class="spinner"></div><p>Loading ${_escapeHtml('$owner/$repo')} #$prNumber…</p>',
+    );
 
     List<ChangedFile> files;
     try {
@@ -81,9 +116,17 @@ class ReviewPage {
       // back to the GitHub App path when the public fetch can't find the
       // repo at all, which also covers "it's private."
       try {
-        files = await GitHubAdapter().fetchPullRequestFiles(owner, repo, prNumber);
+        files = await GitHubAdapter().fetchPullRequestFiles(
+          owner,
+          repo,
+          prNumber,
+        );
       } on RepoNotFoundOrPrivate {
-        files = await GitHubAppAdapter().fetchPullRequestFiles(owner, repo, prNumber);
+        files = await GitHubAppAdapter().fetchPullRequestFiles(
+          owner,
+          repo,
+          prNumber,
+        );
       }
     } on GitHubAppNotInstalled catch (e) {
       _renderCentered(
@@ -96,13 +139,18 @@ class ReviewPage {
       );
       return;
     } catch (e) {
-      _renderCentered('<p class="error">Failed to load PR: ${_escapeHtml(e.toString())}</p>');
+      _renderCentered(
+        '<p class="error">Failed to load PR: ${_escapeHtml(e.toString())}</p>',
+      );
       return;
     }
 
     final chunksByStableId = <String, DiffChunk>{};
     for (final file in files) {
-      if (file.diffText == null) continue; // binary or too-large file, nothing to show
+      if (file.path == agentContextManifestPath) continue;
+      if (file.diffText == null) {
+        continue; // Binary or too-large file, nothing to show.
+      }
       for (final chunk in splitDiffIntoChunks(file.path, file.diffText!)) {
         chunksByStableId[chunk.stableId] = chunk;
       }
@@ -118,24 +166,42 @@ class ReviewPage {
       chunksByFilePath.putIfAbsent(chunk.filePath, () => []).add(chunk);
     }
 
-    final String pullRequestId;
     final Map<String, String> sectionIdByStableId;
     final Map<String, ReviewStatus> savedState;
     Map<String, SectionCodeContext> codeContextByStableId;
-    try {
-      pullRequestId = await upsertPullRequest(owner: owner, repo: repo, number: prNumber);
-      sectionIdByStableId = await upsertSections(
-        pullRequestId: pullRequestId,
-        chunks: chunksByStableId.values.toList(),
-      );
-      savedState = await loadReviewStates(sectionIds: sectionIdByStableId.values.toList());
-    } catch (e) {
-      _renderCentered('<p class="error">Failed to load review state: ${_escapeHtml(e.toString())}</p>');
-      return;
+    Map<String, AgentContext> agentContextByStableId;
+    if (persistReviewState) {
+      try {
+        final pullRequestId = await upsertPullRequest(
+          owner: owner,
+          repo: repo,
+          number: prNumber,
+        );
+        sectionIdByStableId = await upsertSections(
+          pullRequestId: pullRequestId,
+          chunks: chunksByStableId.values.toList(),
+        );
+        savedState = await loadReviewStates(
+          sectionIds: sectionIdByStableId.values.toList(),
+        );
+      } catch (e) {
+        _renderCentered(
+          '<p class="error">Failed to load review state: ${_escapeHtml(e.toString())}</p>',
+        );
+        return;
+      }
+    } else {
+      sectionIdByStableId = {
+        for (final stableId in chunksByStableId.keys) stableId: stableId,
+      };
+      savedState = {};
     }
 
     try {
-      codeContextByStableId = await analyzeChangedFiles(files, chunksByFilePath);
+      codeContextByStableId = await analyzeChangedFiles(
+        files,
+        chunksByFilePath,
+      );
     } catch (e) {
       // Best-effort feature -- classification/relationship data is a
       // labeling aid, not something the rest of the review flow depends
@@ -144,8 +210,19 @@ class ReviewPage {
       codeContextByStableId = {};
     }
 
+    try {
+      agentContextByStableId = await loadAgentContextManifest(
+        files,
+        chunksByFilePath,
+      );
+    } catch (e) {
+      web.console.error('Agent context manifest failed: $e'.toJS);
+      agentContextByStableId = {};
+    }
+
     _sections = [];
     _diffTextBySectionId.clear();
+    _agentContextBySectionId.clear();
     for (final entry in chunksByStableId.entries) {
       final stableId = entry.key;
       final chunk = entry.value;
@@ -159,11 +236,17 @@ class ReviewPage {
           endLine: chunk.endLine,
           isSimple: chunk.isSimple,
           codeKind: codeContext?.kind,
-          relatedSectionIds: codeContext?.relatedStableIds.map((id) => sectionIdByStableId[id]!).toSet(),
+          relatedSectionIds: codeContext?.relatedStableIds
+              .map((id) => sectionIdByStableId[id]!)
+              .toSet(),
           status: savedState[sectionId], // null if this section hasn't been reviewed before
         ),
       );
       _diffTextBySectionId[sectionId] = chunk.diffText;
+      final agentContext = agentContextByStableId[stableId];
+      if (agentContext != null) {
+        _agentContextBySectionId[sectionId] = agentContext;
+      }
     }
 
     _render();
@@ -175,30 +258,62 @@ class ReviewPage {
     _setHtml(outputElement, '<div class="centered-screen">$innerHtml</div>');
   }
 
-  /// A branded loading state -- spinner under DiffState's mark, with an
-  /// optional line saying what's loading. Used instead of a bare spinner
-  /// so the page never looks broken/blank while a PR is being fetched.
-  String _loadingCard({String? subtitle}) {
-    return '<div class="loading-card">'
-        '<div class="brand-mark brand-mark-lg">◆</div>'
-        '<div class="spinner"></div>'
-        '${subtitle != null ? '<p>$subtitle</p>' : ''}'
-        '</div>';
-  }
-
+  /// Shows either the hosted sign-in flow or a safe local preview option.
   void _renderSignInPrompt() {
+    final isLocal =
+        Uri.base.host == '127.0.0.1' ||
+        Uri.base.host == 'localhost' ||
+        Uri.base.host == '::1';
+    final previewParameters = {...Uri.base.queryParameters, 'preview': '1'};
+    final previewUrl = Uri.base
+        .replace(queryParameters: previewParameters)
+        .toString();
+    final heading = isLocal
+        ? 'Preview this review locally'
+        : 'Continue to this review';
+    final intro = isLocal
+        ? 'This local build can load the public pull request without using any saved GitHub account.'
+        : 'Use your own GitHub identity. The repository below is the review target, not the account you are signing in as.';
+    final action = isLocal
+        ? '<a class="button-link auth-primary" href="${_escapeHtml(previewUrl)}">Preview this PR</a>'
+        : '<button id="sign-in-btn">Continue with GitHub</button>';
+    final permissionNote = isLocal
+        ? '<div class="auth-permission-note">'
+              '<span class="auth-permission-dot auth-preview-dot"></span>'
+              '<span><strong>Local preview</strong>Review decisions reset when this page reloads</span>'
+              '</div>'
+        : '<div class="auth-permission-note">'
+              '<span class="auth-permission-dot"></span>'
+              '<span><strong>Identity only</strong>No repository permissions requested</span>'
+              '</div>';
+    final switchNote = isLocal
+        ? ''
+        : '<p class="auth-switch-note">GitHub will use the account active in this browser. To review as someone else, switch accounts on GitHub first.</p>';
+
     _setHtml(
       outputElement,
-      '<div class="centered-screen">'
+      '<div class="centered-screen auth-screen">'
+      '<div class="auth-brand">'
+      '<span class="brand-mark" aria-hidden="true"></span>'
+      '<span class="brand-lockup"><strong>DiffState</strong><small>Review workspace</small></span>'
+      '</div>'
       '<div class="sign-in-card">'
-      '<div class="brand-mark brand-mark-lg">◆</div>'
-      '<h1>DiffState</h1>'
-      '<p>Sign in with GitHub to review ${_escapeHtml('$owner/$repo')} <span class="pr-number">#$prNumber</span></p>'
-      '<button id="sign-in-btn">Sign in with GitHub</button>'
+      '<span class="auth-kicker"><i></i>Pull request review</span>'
+      '<h1>$heading</h1>'
+      '<p class="auth-intro">$intro</p>'
+      '<div class="auth-review-target">'
+      '<span>Repository</span>'
+      '<strong>${_escapeHtml('$owner/$repo')}</strong>'
+      '<code>PR #$prNumber</code>'
+      '</div>'
+      '$action'
+      '$permissionNote'
+      '$switchNote'
       '</div>'
       '</div>',
     );
-    final button = outputElement.querySelector('#sign-in-btn') as web.HTMLButtonElement;
+    final button = outputElement.querySelector('#sign-in-btn');
+    if (button == null) return;
     button.addEventListener(
       'click',
       ((web.Event _) {
@@ -218,44 +333,94 @@ class ReviewPage {
   /// the top of the page, which is the whole point: it should always be
   /// obvious there are other files and always be one click to reach them.
   void _render() {
-    final filePaths = <String>[];
-    for (final section in _sections) {
-      if (!filePaths.contains(section.filePath)) filePaths.add(section.filePath);
+    final visibleSections = _sections
+        .where(
+          (section) => matchesAgentContextFilter(
+            _agentContextBySectionId[section.id],
+            _agentContextFilter,
+          ),
+        )
+        .toList();
+    final allFilePaths = _filePathsFor(_sections);
+    final visibleFilePaths = _filePathsFor(visibleSections);
+    if (visibleFilePaths.isNotEmpty &&
+        !visibleFilePaths.contains(allFilePaths[_activeFileIndex])) {
+      _activeFileIndex = allFilePaths.indexOf(visibleFilePaths.first);
     }
 
     final resolvedCount = _sections.where((s) => s.status != null).length;
-    final progressPercent = _sections.isEmpty ? 0 : (resolvedCount / _sections.length * 100).round();
+    final progressPercent = _sections.isEmpty
+        ? 0
+        : (resolvedCount / _sections.length * 100).round();
 
     final buffer = StringBuffer();
-    buffer.writeln('<div class="app-shell">');
+    final drawerClass = _openAgentContextSectionId == null
+        ? ''
+        : ' app-shell-with-drawer';
+    buffer.writeln('<div class="app-shell$drawerClass">');
 
     buffer.writeln('<aside class="sidebar">');
-    buffer.writeln('<div class="sidebar-brand"><span class="brand-mark">◆</span>DiffState</div>');
+    final previewBadge = persistReviewState
+        ? ''
+        : '<span class="preview-mode-badge">Preview</span>';
+    buffer.writeln('<div class="sidebar-brand">');
+    buffer.writeln('<span class="brand-mark" aria-hidden="true"></span>');
+    buffer.writeln(
+      '<span class="brand-lockup"><strong>DiffState</strong><small>Review workspace</small></span>',
+    );
+    buffer.writeln(previewBadge);
+    buffer.writeln('</div>');
     buffer.writeln('<div class="sidebar-pr">');
+    buffer.writeln('<span class="pr-overline">Pull request</span>');
+    buffer.writeln('<div class="pr-identity">');
     buffer.writeln('<div class="pr-repo">${_escapeHtml('$owner/$repo')}</div>');
     buffer.writeln('<div class="pr-number">#$prNumber</div>');
+    buffer.writeln('</div>');
     buffer.writeln(
       '<div class="pr-progress-bar"><div class="pr-progress-fill" style="width: $progressPercent%"></div></div>',
     );
-    buffer.writeln('<div class="pr-progress-text">${_progressBadge(_sections)}</div>');
+    buffer.writeln(
+      '<div class="pr-progress-text">${_progressBadge(_sections)}</div>',
+    );
     buffer.writeln('</div>');
-    buffer.writeln(_renderFileNav(filePaths));
+    if (_agentContextBySectionId.isNotEmpty) {
+      buffer.writeln(_renderAgentContextSummary());
+    }
+    buffer.writeln(_renderFileNav(visibleFilePaths, allFilePaths));
+    if (persistReviewState && supabase.auth.currentUser != null) {
+      buffer.writeln(_renderReviewerAccount());
+    }
     buffer.writeln('</aside>');
 
     buffer.writeln('<main class="main-content">');
+    buffer.writeln('<div class="review-workspace">');
+    buffer.writeln(_renderReviewToolbar(visibleSections));
 
     // Group files by folder (everything before the last "/") so related
     // files sit together and can be collapsed as one unit — the point is
     // to let you skip past a whole folder you don't need right now instead
     // of scrolling past every file in it one at a time.
     final filesByFolder = <String, List<String>>{};
-    for (final filePath in filePaths) {
+    for (final filePath in visibleFilePaths) {
       filesByFolder.putIfAbsent(_folderOf(filePath), () => []).add(filePath);
+    }
+
+    if (visibleSections.isEmpty) {
+      buffer.writeln(
+        '<div class="empty-filter-state">'
+        '<div class="empty-filter-mark"></div>'
+        '<h2>No matching changes</h2>'
+        '<p>Try another agent context filter to continue reviewing this PR.</p>'
+        '<button class="clear-filter-btn" data-filter="all">Show all changes</button>'
+        '</div>',
+      );
     }
 
     for (final folder in filesByFolder.keys) {
       final folderFilePaths = filesByFolder[folder]!;
-      final folderSections = _sections.where((s) => folderFilePaths.contains(s.filePath)).toList();
+      final folderSections = visibleSections
+          .where((s) => folderFilePaths.contains(s.filePath))
+          .toList();
       final collapsed = _collapsedGroups.contains(folder);
 
       buffer.writeln('<div class="folder-group">');
@@ -266,16 +431,23 @@ class ReviewPage {
         '${_progressBadge(folderSections)}'
         '</button>',
       );
-      buffer.writeln('<div class="folder-group-body${collapsed ? ' folder-group-body-collapsed' : ''}">');
+      buffer.writeln(
+        '<div class="folder-group-body${collapsed ? ' folder-group-body-collapsed' : ''}">',
+      );
 
       for (final filePath in folderFilePaths) {
-        final i = filePaths.indexOf(filePath);
-        final fileSections = _sections.where((s) => s.filePath == filePath).toList();
+        final i = allFilePaths.indexOf(filePath);
+        final fileSections = visibleSections
+            .where((s) => s.filePath == filePath)
+            .toList();
+        final allFileSections = _sections
+            .where((s) => s.filePath == filePath)
+            .toList();
 
         buffer.writeln('<section class="file-block" id="${_fileAnchorId(i)}">');
         buffer.writeln(
           '<div class="file-block-header">${_escapeHtml(filePath)} '
-          '${_progressBadge(fileSections)}</div>',
+          '${_progressBadge(allFileSections)}</div>',
         );
         for (final section in fileSections) {
           buffer.write(_renderSection(section));
@@ -286,13 +458,121 @@ class ReviewPage {
       buffer.writeln('</div>'); // folder-group-body
       buffer.writeln('</div>'); // folder-group
     }
+    buffer.writeln('</div>'); // review-workspace
     buffer.writeln('</main>');
+
+    if (_openAgentContextSectionId != null) {
+      final context = _agentContextBySectionId[_openAgentContextSectionId!];
+      if (context != null) {
+        final section = _sections.firstWhere(
+          (item) => item.id == _openAgentContextSectionId,
+        );
+        buffer.writeln(_renderAgentContextDrawer(section, context));
+        buffer.writeln(
+          '<div class="drawer-backdrop" aria-hidden="true"></div>',
+        );
+      }
+    }
 
     buffer.writeln('</div>');
 
     _setHtml(outputElement, buffer.toString());
     _attachButtonListeners();
     _attachGroupToggleListeners();
+    _attachAgentContextListeners();
+    _attachFilterListeners();
+    _attachReviewerAccountListeners();
+    _attachFileTrackingListeners();
+  }
+
+  /// Returns unique file paths in their existing review order.
+  List<String> _filePathsFor(List<Section> sections) {
+    final paths = <String>[];
+    for (final section in sections) {
+      if (!paths.contains(section.filePath)) paths.add(section.filePath);
+    }
+    return paths;
+  }
+
+  /// Renders the compact provenance summary above the file navigation.
+  String _renderAgentContextSummary() {
+    final contexts = _agentContextBySectionId.values;
+    final humanEdited = contexts
+        .where(
+          (context) =>
+              context.provenance == CodeProvenance.humanEdited ||
+              context.provenance == CodeProvenance.mixed,
+        )
+        .length;
+    final disagreements = contexts
+        .where((context) => context.disagreementDetected)
+        .length;
+
+    return '<div class="agent-summary">'
+        '<div class="agent-summary-heading">Agent context</div>'
+        '<div class="agent-summary-grid">'
+        '<div><strong>${contexts.length}</strong><span>captured</span></div>'
+        '<div><strong>$humanEdited</strong><span>human edited</span></div>'
+        '<div><strong>$disagreements</strong><span>disagreement</span></div>'
+        '</div>'
+        '</div>';
+  }
+
+  /// Renders the current reviewer separately from the repository identity.
+  String _renderReviewerAccount() {
+    final user = supabase.auth.currentUser!;
+    final identity = ReviewerIdentity.fromMetadata(
+      metadata: user.userMetadata,
+      email: user.email,
+    );
+    final avatar = identity.avatarUrl == null
+        ? '<span>${_escapeHtml(identity.initials)}</span>'
+        : '<img src="${_escapeHtml(identity.avatarUrl!)}" alt="">';
+    final error = _accountError == null
+        ? ''
+        : '<p class="account-error" role="alert">${_escapeHtml(_accountError!)}</p>';
+
+    return '<div class="reviewer-account">'
+        '<div class="reviewer-account-row">'
+        '<div class="reviewer-avatar">$avatar</div>'
+        '<div class="reviewer-copy">'
+        '<span>Reviewer</span>'
+        '<strong>${_escapeHtml(identity.displayName)}</strong>'
+        '<small>${_escapeHtml(identity.supportingText)}</small>'
+        '</div>'
+        '<button class="sign-out-btn" aria-label="Sign out ${_escapeHtml(identity.displayName)}">Sign out</button>'
+        '</div>'
+        '$error'
+        '</div>';
+  }
+
+  /// Renders the queue heading and filters used to focus agent-backed work.
+  String _renderReviewToolbar(List<Section> visibleSections) {
+    final buffer = StringBuffer();
+    buffer.writeln('<header class="review-toolbar">');
+    buffer.writeln('<div class="review-heading">');
+    buffer.writeln('<span class="review-eyebrow">Pull request review</span>');
+    buffer.writeln('<h1>Review queue</h1>');
+    buffer.writeln(
+      '<p>${visibleSections.length} of ${_sections.length} sections shown. '
+      'Agent context is available for ${_agentContextBySectionId.length}.</p>',
+    );
+    buffer.writeln('</div>');
+    if (_agentContextBySectionId.isNotEmpty) {
+      buffer.writeln(
+        '<div class="context-filters" role="group" aria-label="Filter review sections">',
+      );
+      for (final filter in AgentContextFilter.values) {
+        final selected = filter == _agentContextFilter;
+        buffer.writeln(
+          '<button class="context-filter${selected ? ' context-filter-active' : ''}" '
+          'data-filter="${filter.value}" aria-pressed="$selected">${filter.label}</button>',
+        );
+      }
+      buffer.writeln('</div>');
+    }
+    buffer.writeln('</header>');
+    return buffer.toString();
   }
 
   /// Builds a small colored badge summarizing a group of sections: green
@@ -306,7 +586,9 @@ class ReviewPage {
   String _progressBadge(List<Section> sections) {
     final total = sections.length;
     final left = sections.where((s) => s.status == null).length;
-    final hasNeedsChanges = sections.any((s) => s.status == ReviewStatus.needsChanges);
+    final hasNeedsChanges = sections.any(
+      (s) => s.status == ReviewStatus.needsChanges,
+    );
 
     final String stateClass;
     final String label;
@@ -348,43 +630,62 @@ class ReviewPage {
   /// Grouped into three sections so it's obvious at a glance what needs
   /// attention: a file with any "Needs changes" section always surfaces
   /// first, regardless of how much of it is otherwise done.
-  String _renderFileNav(List<String> filePaths) {
-    final needsAttention = <int>[];
-    final pending = <int>[];
-    final reviewed = <int>[];
+  String _renderFileNav(List<String> filePaths, List<String> allFilePaths) {
+    final needsAttention = <String>[];
+    final pending = <String>[];
+    final reviewed = <String>[];
 
-    for (var i = 0; i < filePaths.length; i++) {
-      final fileSections = _sections.where((s) => s.filePath == filePaths[i]).toList();
-      final hasNeedsChanges = fileSections.any((s) => s.status == ReviewStatus.needsChanges);
+    for (final filePath in filePaths) {
+      final fileSections = _sections
+          .where((s) => s.filePath == filePath)
+          .toList();
+      final hasNeedsChanges = fileSections.any(
+        (s) => s.status == ReviewStatus.needsChanges,
+      );
       final allReviewed = fileSections.every((s) => s.status != null);
 
       if (hasNeedsChanges) {
-        needsAttention.add(i);
+        needsAttention.add(filePath);
       } else if (allReviewed) {
-        reviewed.add(i);
+        reviewed.add(filePath);
       } else {
-        pending.add(i);
+        pending.add(filePath);
       }
     }
 
     final buffer = StringBuffer();
     buffer.writeln('<nav class="file-nav">');
-    _renderFileNavGroup(buffer, 'Needs attention', needsAttention, filePaths);
-    _renderFileNavGroup(buffer, 'Pending', pending, filePaths);
-    _renderFileNavGroup(buffer, 'Reviewed', reviewed, filePaths);
+    _renderFileNavGroup(
+      buffer,
+      'Needs attention',
+      needsAttention,
+      allFilePaths,
+    );
+    _renderFileNavGroup(buffer, 'Pending', pending, allFilePaths);
+    _renderFileNavGroup(buffer, 'Reviewed', reviewed, allFilePaths);
     buffer.writeln('</nav>');
     return buffer.toString();
   }
 
-  void _renderFileNavGroup(StringBuffer buffer, String label, List<int> indexes, List<String> filePaths) {
-    if (indexes.isEmpty) return;
+  /// Adds one status group to the sidebar file navigation.
+  void _renderFileNavGroup(
+    StringBuffer buffer,
+    String label,
+    List<String> filePaths,
+    List<String> allFilePaths,
+  ) {
+    if (filePaths.isEmpty) return;
 
     buffer.writeln('<div class="file-nav-group-label">$label</div>');
-    for (final i in indexes) {
-      final filePath = filePaths[i];
-      final fileSections = _sections.where((s) => s.filePath == filePath).toList();
+    for (final filePath in filePaths) {
+      final fileIndex = allFilePaths.indexOf(filePath);
+      final fileSections = _sections
+          .where((s) => s.filePath == filePath)
+          .toList();
       final fileResolved = fileSections.where((s) => s.status != null).length;
-      final hasNeedsChanges = fileSections.any((s) => s.status == ReviewStatus.needsChanges);
+      final hasNeedsChanges = fileSections.any(
+        (s) => s.status == ReviewStatus.needsChanges,
+      );
       final allResolved = fileResolved == fileSections.length;
 
       final dotClass = hasNeedsChanges
@@ -399,8 +700,12 @@ class ReviewPage {
           : allResolved
           ? ' file-nav-item-done'
           : '';
+      final activeModifier = fileIndex == _activeFileIndex
+          ? ' file-nav-item-active'
+          : '';
       buffer.writeln(
-        '<a href="#${_fileAnchorId(i)}" class="file-nav-item$itemModifier">'
+        '<a href="#${_fileAnchorId(fileIndex)}" data-file-index="$fileIndex" '
+        'class="file-nav-item$itemModifier$activeModifier">'
         '<span class="file-nav-dot $dotClass"></span>'
         '<span class="file-nav-name">${_escapeHtml(filePath)}</span>'
         '<span class="file-nav-progress">${allResolved ? 'Done' : '$left left'}</span>'
@@ -411,17 +716,48 @@ class ReviewPage {
 
   String _renderSection(Section section) {
     final diffText = _diffTextBySectionId[section.id] ?? '';
+    final agentContext = _agentContextBySectionId[section.id];
     final resolvedClass = section.status != null ? 'section-resolved' : '';
-    final statusClass = section.status != null ? 'section-status-${section.status!.dbValue}' : '';
+    final statusClass = section.status != null
+        ? 'section-status-${section.status!.dbValue}'
+        : '';
+    final contextClass = agentContext == null
+        ? ''
+        : ' section-with-agent-context';
 
     final buffer = StringBuffer();
-    buffer.writeln('<div class="section $resolvedClass $statusClass" id="section-${section.id}">');
+    buffer.writeln(
+      '<div class="section $resolvedClass $statusClass$contextClass" id="section-${section.id}">',
+    );
+    buffer.writeln('<div class="section-topline">');
+    buffer.writeln('<div class="section-labels">');
     if (section.isSimple) {
       buffer.writeln('<span class="simple-badge">quick</span>');
     }
     if (section.codeKind != null) {
-      buffer.writeln('<span class="kind-badge kind-badge-${section.codeKind}">${section.codeKind}</span>');
+      buffer.writeln(
+        '<span class="kind-badge kind-badge-${section.codeKind}">${section.codeKind}</span>',
+      );
     }
+    if (agentContext != null) {
+      buffer.writeln(
+        '<span class="provenance-badge provenance-${agentContext.provenance.value}">'
+        '${agentContext.provenance.label}</span>',
+      );
+      if (agentContext.disagreementDetected) {
+        buffer.writeln('<span class="disagreement-badge">Disagreement</span>');
+      }
+    }
+    buffer.writeln('</div>');
+    if (agentContext != null) {
+      final selected = _openAgentContextSectionId == section.id;
+      buffer.writeln(
+        '<button class="agent-context-btn${selected ? ' agent-context-btn-active' : ''}" '
+        'data-context-section-id="${section.id}" aria-expanded="$selected">'
+        '<span class="agent-context-pulse"></span>Agent context</button>',
+      );
+    }
+    buffer.writeln('</div>');
     if (section.relatedSectionIds.isNotEmpty) {
       buffer.writeln(_renderRelatedLinks(section.relatedSectionIds));
     }
@@ -434,11 +770,13 @@ class ReviewPage {
       buffer.writeln(
         '<button class="status-btn quick-approve-btn" '
         'data-section-id="${section.id}" data-status="${ReviewStatus.lgtm.dbValue}">'
-        '⚡ Quick approve</button>',
+        'Quick approve</button>',
       );
     }
     for (final status in ReviewStatus.values) {
-      final activeClass = section.status == status ? 'active-${status.dbValue}' : '';
+      final activeClass = section.status == status
+          ? 'active-${status.dbValue}'
+          : '';
       buffer.writeln(
         '<button class="status-btn $activeClass" '
         'data-section-id="${section.id}" data-status="${status.dbValue}">'
@@ -447,6 +785,113 @@ class ReviewPage {
     }
     buffer.writeln('</div>');
     buffer.writeln('</div>');
+    return buffer.toString();
+  }
+
+  /// Renders the detail drawer for the selected section's captured activity.
+  String _renderAgentContextDrawer(Section section, AgentContext context) {
+    final buffer = StringBuffer();
+    buffer.writeln(
+      '<aside class="context-drawer" role="dialog" aria-label="Agent context">',
+    );
+    buffer.writeln('<div class="context-drawer-header">');
+    buffer.writeln('<div>');
+    buffer.writeln('<span class="drawer-eyebrow">Agent context</span>');
+    buffer.writeln('<h2>${_escapeHtml(_basename(section.filePath))}</h2>');
+    buffer.writeln('<p>Lines ${section.startLine}-${section.endLine}</p>');
+    buffer.writeln('</div>');
+    buffer.writeln(
+      '<button class="drawer-close" aria-label="Close agent context">&times;</button>',
+    );
+    buffer.writeln('</div>');
+
+    buffer.writeln('<div class="context-drawer-body">');
+    buffer.writeln('<div class="agent-run-meta">');
+    buffer.writeln(
+      '<div class="agent-avatar">${_escapeHtml(context.agentName.substring(0, 1).toUpperCase())}</div>',
+    );
+    buffer.writeln('<div><strong>${_escapeHtml(context.agentName)}</strong>');
+    buffer.writeln(
+      '<span>${_escapeHtml(context.modelName)} &middot; ${_escapeHtml(context.capturedAtLabel)}</span></div>',
+    );
+    buffer.writeln(
+      '<span class="confidence confidence-${context.confidenceLabel.toLowerCase()}">'
+      '${_escapeHtml(context.confidenceLabel)} confidence</span>',
+    );
+    buffer.writeln('</div>');
+
+    buffer.writeln('<details class="context-block prompt-block" open>');
+    buffer.writeln(
+      '<summary><span>Originating prompt</span><span class="prompt-version">v${context.promptVersion}</span></summary>',
+    );
+    buffer.writeln('<p>${_escapeHtml(context.prompt)}</p>');
+    buffer.writeln('</details>');
+
+    buffer.writeln('<section class="context-block reasoning-block">');
+    buffer.writeln('<div class="context-block-title">Reasoning summary</div>');
+    buffer.writeln('<p>${_escapeHtml(context.reasoningSummary)}</p>');
+    buffer.writeln(
+      '<div class="summary-outcome"><span>Result</span>${_escapeHtml(context.outcomeSummary)}</div>',
+    );
+    buffer.writeln('</section>');
+
+    if (context.disagreementDetected && context.disagreementSummary != null) {
+      buffer.writeln('<section class="context-block disagreement-block">');
+      buffer.writeln(
+        '<div class="context-block-title">Human disagreement</div>',
+      );
+      buffer.writeln('<p>${_escapeHtml(context.disagreementSummary!)}</p>');
+      buffer.writeln('</section>');
+    }
+
+    if (context.evidence.isNotEmpty) {
+      buffer.writeln('<section class="context-section">');
+      buffer.writeln(
+        '<div class="context-section-heading"><h3>Evidence</h3><span>${context.evidence.length}</span></div>',
+      );
+      buffer.writeln('<div class="evidence-list">');
+      for (final evidence in context.evidence) {
+        buffer.writeln('<div class="evidence-item">');
+        buffer.writeln('<strong>${_escapeHtml(evidence.label)}</strong>');
+        buffer.writeln('<p>${_escapeHtml(evidence.detail)}</p>');
+        buffer.writeln(
+          '<code>${_escapeHtml(evidence.filePath)}:${_escapeHtml(evidence.locationLabel)}</code>',
+        );
+        buffer.writeln('</div>');
+      }
+      buffer.writeln('</div>');
+      buffer.writeln('</section>');
+    }
+
+    buffer.writeln('<section class="context-section">');
+    buffer.writeln(
+      '<div class="context-section-heading"><h3>Activity</h3><span>${context.activities.length} steps</span></div>',
+    );
+    buffer.writeln('<div class="activity-timeline">');
+    for (final activity in context.activities) {
+      buffer.writeln(
+        '<div class="activity-item activity-${activity.kind.value}">',
+      );
+      buffer.writeln('<div class="activity-marker"></div>');
+      buffer.writeln('<div class="activity-content">');
+      buffer.writeln(
+        '<div class="activity-meta"><span>${activity.kind.label}</span><time>${_escapeHtml(activity.timeLabel)}</time></div>',
+      );
+      buffer.writeln('<strong>${_escapeHtml(activity.title)}</strong>');
+      buffer.writeln('<p>${_escapeHtml(activity.detail)}</p>');
+      if (activity.command != null) {
+        buffer.writeln(
+          '<code class="activity-command">${_escapeHtml(activity.command!)}</code>',
+        );
+      }
+      buffer.writeln('</div>');
+      buffer.writeln('</div>');
+    }
+    buffer.writeln('</div>');
+    buffer.writeln('</section>');
+
+    buffer.writeln('</div>');
+    buffer.writeln('</aside>');
     return buffer.toString();
   }
 
@@ -473,7 +918,9 @@ class ReviewPage {
   /// toggle that group collapsed/expanded. Same reason as
   /// [_attachButtonListeners]: has to run after every render.
   void _attachGroupToggleListeners() {
-    final headers = outputElement.querySelectorAll('button.folder-group-header');
+    final headers = outputElement.querySelectorAll(
+      'button.folder-group-header',
+    );
     for (var i = 0; i < headers.length; i++) {
       final header = headers.item(i) as web.HTMLButtonElement;
       final folder = header.getAttribute('data-group')!;
@@ -489,10 +936,148 @@ class ReviewPage {
     }
   }
 
+  /// Wires the per-section context buttons and drawer close controls.
+  void _attachAgentContextListeners() {
+    final contextButtons = outputElement.querySelectorAll(
+      'button.agent-context-btn',
+    );
+    for (var i = 0; i < contextButtons.length; i++) {
+      final button = contextButtons.item(i) as web.HTMLButtonElement;
+      final sectionId = button.getAttribute('data-context-section-id')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          _openAgentContextSectionId = _openAgentContextSectionId == sectionId
+              ? null
+              : sectionId;
+          _render();
+        }).toJS,
+      );
+    }
+
+    final closeControls = outputElement.querySelectorAll(
+      '.drawer-close, .drawer-backdrop',
+    );
+    for (var i = 0; i < closeControls.length; i++) {
+      final control = closeControls.item(i) as web.HTMLElement;
+      control.addEventListener(
+        'click',
+        ((web.Event _) {
+          _openAgentContextSectionId = null;
+          _render();
+        }).toJS,
+      );
+    }
+  }
+
+  /// Wires the segmented queue filters and the empty-state reset button.
+  void _attachFilterListeners() {
+    final filterButtons = outputElement.querySelectorAll('button[data-filter]');
+    for (var i = 0; i < filterButtons.length; i++) {
+      final button = filterButtons.item(i) as web.HTMLButtonElement;
+      final filterValue = button.getAttribute('data-filter')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          _agentContextFilter = AgentContextFilterDetails.fromValue(
+            filterValue,
+          );
+          if (_openAgentContextSectionId != null) {
+            final openContext =
+                _agentContextBySectionId[_openAgentContextSectionId!];
+            if (!matchesAgentContextFilter(openContext, _agentContextFilter)) {
+              _openAgentContextSectionId = null;
+            }
+          }
+          _render();
+        }).toJS,
+      );
+    }
+  }
+
+  /// Wires the account footer's sign-out action when a reviewer is present.
+  void _attachReviewerAccountListeners() {
+    final button = outputElement.querySelector('button.sign-out-btn');
+    if (button == null) return;
+    button.addEventListener(
+      'click',
+      ((web.Event _) {
+        _signOut();
+      }).toJS,
+    );
+  }
+
+  /// Keeps the sidebar selection aligned with the file nearest the viewport.
+  void _attachFileTrackingListeners() {
+    final main = outputElement.querySelector('.main-content');
+    if (main == null) return;
+
+    void updateActiveFile() {
+      final fileBlocks = outputElement.querySelectorAll('.file-block');
+      if (fileBlocks.length == 0) return;
+      final mainTop = main.getBoundingClientRect().top;
+      var nextIndex = _activeFileIndex;
+      var closestDistance = double.infinity;
+      for (var i = 0; i < fileBlocks.length; i++) {
+        final block = fileBlocks.item(i) as web.HTMLElement;
+        final distance = (block.getBoundingClientRect().top - mainTop - 120)
+            .abs();
+        if (distance < closestDistance) {
+          closestDistance = distance;
+          final anchor = block.id;
+          nextIndex =
+              int.tryParse(anchor.replaceFirst('file-', '')) ?? nextIndex;
+        }
+      }
+      if (nextIndex == _activeFileIndex) return;
+      _activeFileIndex = nextIndex;
+
+      final links = outputElement.querySelectorAll('a.file-nav-item');
+      for (var i = 0; i < links.length; i++) {
+        final link = links.item(i) as web.HTMLElement;
+        final baseClass = (link.getAttribute('class') ?? '').replaceAll(
+          ' file-nav-item-active',
+          '',
+        );
+        final isActive = link.getAttribute('data-file-index') == '$nextIndex';
+        link.setAttribute(
+          'class',
+          '$baseClass${isActive ? ' file-nav-item-active' : ''}',
+        );
+      }
+    }
+
+    main.addEventListener('scroll', ((web.Event _) => updateActiveFile()).toJS);
+  }
+
+  /// Clears the local reviewer session and returns to the sign-in screen.
+  Future<void> _signOut() async {
+    _accountError = null;
+    final button = outputElement.querySelector(
+      'button.sign-out-btn',
+    ) as web.HTMLButtonElement?;
+    button?.disabled = true;
+
+    try {
+      await signOutOfDiffState();
+      _sections = [];
+      _diffTextBySectionId.clear();
+      _agentContextBySectionId.clear();
+      _renderSignInPrompt();
+    } catch (error) {
+      _accountError = 'Could not sign out. Please try again.';
+      web.console.error('Failed to sign out: $error'.toJS);
+      _render();
+    }
+  }
+
+  /// Updates one review decision and persists it for real PRs.
   void _setStatus(String sectionId, ReviewStatus status) {
     final section = _sections.firstWhere((s) => s.id == sectionId);
     section.status = status;
     _render(); // update the UI immediately, don't wait on the network round-trip
+
+    if (!persistReviewState) return;
 
     // Fire-and-forget: if this fails, the click still looks like it worked
     // locally, but the decision won't have actually been saved. Acceptable
@@ -570,6 +1155,10 @@ class ReviewPage {
     return slash == -1 ? filePath : filePath.substring(slash + 1);
   }
 
-  String _escapeHtml(String text) =>
-      text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  String _escapeHtml(String text) => text
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
 }

@@ -32,13 +32,14 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 7. ✅ Real Supabase persistence + GitHub sign-in (zero scopes) — state syncs across devices. Per-reviewer by design (see Data model). Local storage deleted. See `docs/changes/0004-supabase-persistence.md`
 9. ✅ AI-assisted filtering / within-diff relationship suggestions — scoped to relationships *within* one diff, not a whole-repo graph. **Decided: deterministic parsing (tree-sitter), not an LLM call** — deterministic, and cheap enough to run on every file in a PR without per-PR API cost or the disclosure/opt-in questions an LLM call over someone's code would raise (sharper once private repos are involved). Parses each changed file, labels a section by what kind of code it touches (function/class/variable), and links sections that plausibly relate to each other by name. Public repos only so far (private-repo file fetch isn't wired up for this yet). Merged, but not yet verified end-to-end against a real PR in a live browser — verified via unit tests on the classification logic instead (see the doc for why). See `docs/changes/0008-tree-sitter-code-classification.md`
 10. ✅ Private repo support — a GitHub App (separate from the sign-in OAuth App), installed per-repo, with a Supabase Edge Function holding its key. No code content is persisted anywhere — diffs are fetched live through the Edge Function and rendered in the browser; only section metadata (hashes, line numbers, status) goes to Supabase, same as the public-repo path. See `docs/changes/0007-private-repo-support.md`
-11. **AI context capture** — the actual differentiator from an automated-review tool like CodeRabbit (see the "genuinely different category" discussion earlier): DiffState never judges code, it helps a human reviewer with context an AI coding agent has but a plain diff loses. Not scoped/sequenced in detail yet, but the shape of it:
+11. **AI context capture** — the actual differentiator from an automated-review tool like CodeRabbit (see the "genuinely different category" discussion earlier): DiffState never judges code, it helps a human reviewer with context an AI coding agent has but a plain diff loses. **Phase 11A defines the frontend contract and interaction model. Real public PRs can now supply that contract through a versioned `.diffstate/agent-context.json` sidecar; automated capture and durable backend storage remain unbuilt.** The shape of it:
     - A tool that listens to AI coding-agent chat sessions (not just the final diff).
     - Identify which code blocks are unedited AI output vs. blocks the human went back and edited afterward — provenance, not just "AI wrote this PR." Unedited AI output is the least human-vetted code and should get review priority.
     - Version the user's prompts themselves over time, not just the resulting code.
     - Detect sections where no human review actually happened at all (a real gap, not just "unreviewed in DiffState" — could include work that shipped without ever being looked at).
     - Show the originating AI prompt as an overlay/annotation directly on the relevant code, so a reviewer doesn't have to go dig through a separate chat log to find why something was written this way.
     - Parse the AI conversation to detect disagreement moments — where the human rejected or corrected what the AI proposed and asked for something different — since that's a stronger signal than a block that was accepted as-is.
+    - Present concise, agent-provided reasoning summaries and observable activity (prompts, plans, tool calls, decisions, edits, and checks), not private hidden chain-of-thought. Phase 11A surfaces this in a responsive context drawer and adds queue filters for agent changes, human edits, and disagreements. See `docs/changes/0010-agent-context-ui.md`.
 
 ### Explicitly out of scope for v0
 
@@ -53,6 +54,13 @@ Feature work goes through a real branch + GitHub PR (not straight to `master`) �
 
 ## Architecture & tech stack
 
+### Repository module boundaries
+
+- `app/` is the frontend module. It owns browser rendering, review interaction, GitHub/Supabase client adapters, and frontend tests.
+- `supabase/` is the backend module. It owns database migrations and deployed Edge Functions.
+- `.diffstate/agent-context.json` is a versioned transport contract, not backend implementation. A capture tool can produce it and the frontend can consume it without coupling either module to the other's internals.
+- Frontend and backend implementation changes should use separate branches and pull requests. A contract change can be described in both PRs, but schema/functions and UI work should not be mixed into one review unless they are impossible to deploy independently.
+
 - **Frontend**: Dart + HTML/CSS (`package:web`, real DOM — not Flutter Web). Chosen for the user's existing fluency with this stack.
 - **Backend**: Supabase (hosted Postgres + REST API + auth). No custom server we run ourselves. One Supabase Edge Function (`supabase/functions/github-app-pr-files/`) exists to hold the private-repo GitHub App's private key — the only server-side code in the whole project, and only because that key genuinely can't live in the browser. Access control otherwise via row-level security, not a trusted middle tier.
 - **Browser extension**: separate codebase, vanilla JS/TS (Manifest V3 requires this — no Dart option). Thin launcher only: detect a PR page, inject one icon, build a link into the app.
@@ -63,13 +71,13 @@ Feature work goes through a real branch + GitHub PR (not straight to `master`) �
 
 ## Data model
 
-In-app shapes (`app/lib/models.dart`): `ReviewStatus` (lgtm / needs_changes / deferred), `DiffChunk` (a parsed block of changed lines, pre-save), `Section` (the saved, reviewable version).
+In-app shapes: `app/lib/models.dart` contains `ReviewStatus` (lgtm / needs_changes / deferred), `DiffChunk` (a parsed block of changed lines, pre-save), and `Section` (the saved, reviewable version). `app/lib/agent_context.dart` contains the phase 11A frontend contract for provenance, prompts, concise reasoning summaries, evidence, and observable activity.
 
 Supabase schema (`supabase/migrations/0001_init.sql`):
 - `pull_requests`: owner, repo, number, title, url
 - `sections`: pull_request_id, file_path, stable id (hash of file path + normalized chunk text — same chunk gets the same id across reloads, but a later edit to that chunk gets a *new* id, so an edited section is treated as unreviewed rather than silently keeping a stale decision), start/end line, `is_simple`
 - `review_states`: section_id, **reviewer_id**, status, updated_at — row-level security restricts each reviewer to their own rows (`auth.uid() = reviewer_id`). Per-user by design from the start.
-- `ai_contexts` (phase 11, not designed in detail yet): will hold captured AI suggestion/edit/reasoning per section or file — see phase 11 above for the fuller shape of what needs capturing
+- `ai_contexts` (phase 11, database schema not designed yet): will eventually hold captured provenance and reviewable agent context per section or file. The frontend shape exists in `app/lib/agent_context.dart`; real public PRs can currently transport the same data in `.diffstate/agent-context.json`, without a migration.
 
 ## Parked ideas / open questions
 
