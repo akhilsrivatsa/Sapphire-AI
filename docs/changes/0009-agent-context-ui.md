@@ -20,6 +20,8 @@ This change builds the first review experience for that information. It delibera
 
 **Responsive pass**: the existing review workspace now has mobile behavior for the sidebar, file navigation, filters, diff cards, action controls, and agent drawer. The page itself has no horizontal overflow at 390 px; intentionally wide controls and code use their own local scrolling regions.
 
+**Unified product surface**: the remaining legacy visual rules were removed and replaced with one review system shared by real PRs, the context drawer, local preview, and hosted authentication. The interface now uses a dense graphite navigation rail, a neutral review canvas, rectangular command controls, consistent provenance colors, and an operational split auth layout. The sidebar also tracks the file nearest the review viewport so navigation reflects where the reviewer is working.
+
 **Unambiguous account handling**: the sign-in screen now labels the repository as the review target instead of letting its owner look like the current account. Once signed in, the sidebar shows the actual reviewer identity from GitHub metadata and provides a visible sign-out action. OAuth errors are cleaned from the callback URL and shown instead of silently falling through.
 
 **Safe localhost preview**: local builds no longer send reviewers into an OAuth flow that may fall back to the hosted site when localhost is not in Supabase's redirect allowlist. The sign-in screen offers an explicit public-PR preview instead. `preview=1` loads real GitHub data, keeps decisions in memory, and marks the sidebar as Preview; hosted review still requires GitHub identity and persists decisions normally.
@@ -42,6 +44,7 @@ This keeps the phase 11A frontend contract useful for the next phase without pre
 - Verified the disagreement drawer includes the human correction and final decision context.
 - Verified review status updates while the context drawer is open.
 - Verified prompt expand/collapse, close button, tablet backdrop close, mobile full-screen drawer, and no page-level horizontal overflow on mobile.
+- Verified the redesigned real-PR queue, mixed-provenance drawer, local preview auth state, filter interaction, review status updates, and active-file sidebar tracking in the in-app browser.
 
 ## Deliberately not included
 

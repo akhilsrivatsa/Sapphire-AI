@@ -59,6 +59,7 @@ class ReviewPage {
   AgentContextFilter _agentContextFilter = AgentContextFilter.all;
   String? _openAgentContextSectionId;
   String? _accountError;
+  int _activeFileIndex = 0;
 
   ReviewPage({
     required this.owner,
@@ -291,9 +292,12 @@ class ReviewPage {
     _setHtml(
       outputElement,
       '<div class="centered-screen auth-screen">'
-      '<div class="auth-brand"><span class="brand-mark">◆</span>DiffState</div>'
+      '<div class="auth-brand">'
+      '<span class="brand-mark" aria-hidden="true"></span>'
+      '<span class="brand-lockup"><strong>DiffState</strong><small>Review workspace</small></span>'
+      '</div>'
       '<div class="sign-in-card">'
-      '<span class="auth-kicker">Pull request review</span>'
+      '<span class="auth-kicker"><i></i>Pull request review</span>'
       '<h1>$heading</h1>'
       '<p class="auth-intro">$intro</p>'
       '<div class="auth-review-target">'
@@ -338,6 +342,10 @@ class ReviewPage {
         .toList();
     final allFilePaths = _filePathsFor(_sections);
     final visibleFilePaths = _filePathsFor(visibleSections);
+    if (visibleFilePaths.isNotEmpty &&
+        !visibleFilePaths.contains(allFilePaths[_activeFileIndex])) {
+      _activeFileIndex = allFilePaths.indexOf(visibleFilePaths.first);
+    }
 
     final resolvedCount = _sections.where((s) => s.status != null).length;
     final progressPercent = _sections.isEmpty
@@ -354,12 +362,19 @@ class ReviewPage {
     final previewBadge = persistReviewState
         ? ''
         : '<span class="preview-mode-badge">Preview</span>';
+    buffer.writeln('<div class="sidebar-brand">');
+    buffer.writeln('<span class="brand-mark" aria-hidden="true"></span>');
     buffer.writeln(
-      '<div class="sidebar-brand"><span class="brand-mark">◆</span>DiffState$previewBadge</div>',
+      '<span class="brand-lockup"><strong>DiffState</strong><small>Review workspace</small></span>',
     );
+    buffer.writeln(previewBadge);
+    buffer.writeln('</div>');
     buffer.writeln('<div class="sidebar-pr">');
+    buffer.writeln('<span class="pr-overline">Pull request</span>');
+    buffer.writeln('<div class="pr-identity">');
     buffer.writeln('<div class="pr-repo">${_escapeHtml('$owner/$repo')}</div>');
     buffer.writeln('<div class="pr-number">#$prNumber</div>');
+    buffer.writeln('</div>');
     buffer.writeln(
       '<div class="pr-progress-bar"><div class="pr-progress-fill" style="width: $progressPercent%"></div></div>',
     );
@@ -466,6 +481,7 @@ class ReviewPage {
     _attachAgentContextListeners();
     _attachFilterListeners();
     _attachReviewerAccountListeners();
+    _attachFileTrackingListeners();
   }
 
   /// Returns unique file paths in their existing review order.
@@ -683,8 +699,12 @@ class ReviewPage {
           : allResolved
           ? ' file-nav-item-done'
           : '';
+      final activeModifier = fileIndex == _activeFileIndex
+          ? ' file-nav-item-active'
+          : '';
       buffer.writeln(
-        '<a href="#${_fileAnchorId(fileIndex)}" class="file-nav-item$itemModifier">'
+        '<a href="#${_fileAnchorId(fileIndex)}" data-file-index="$fileIndex" '
+        'class="file-nav-item$itemModifier$activeModifier">'
         '<span class="file-nav-dot $dotClass"></span>'
         '<span class="file-nav-name">${_escapeHtml(filePath)}</span>'
         '<span class="file-nav-progress">${allResolved ? 'Done' : '$left left'}</span>'
@@ -984,6 +1004,49 @@ class ReviewPage {
         _signOut();
       }).toJS,
     );
+  }
+
+  /// Keeps the sidebar selection aligned with the file nearest the viewport.
+  void _attachFileTrackingListeners() {
+    final main = outputElement.querySelector('.main-content');
+    if (main == null) return;
+
+    void updateActiveFile() {
+      final fileBlocks = outputElement.querySelectorAll('.file-block');
+      if (fileBlocks.length == 0) return;
+      final mainTop = main.getBoundingClientRect().top;
+      var nextIndex = _activeFileIndex;
+      var closestDistance = double.infinity;
+      for (var i = 0; i < fileBlocks.length; i++) {
+        final block = fileBlocks.item(i) as web.HTMLElement;
+        final distance = (block.getBoundingClientRect().top - mainTop - 120)
+            .abs();
+        if (distance < closestDistance) {
+          closestDistance = distance;
+          final anchor = block.id;
+          nextIndex =
+              int.tryParse(anchor.replaceFirst('file-', '')) ?? nextIndex;
+        }
+      }
+      if (nextIndex == _activeFileIndex) return;
+      _activeFileIndex = nextIndex;
+
+      final links = outputElement.querySelectorAll('a.file-nav-item');
+      for (var i = 0; i < links.length; i++) {
+        final link = links.item(i) as web.HTMLElement;
+        final baseClass = (link.getAttribute('class') ?? '').replaceAll(
+          ' file-nav-item-active',
+          '',
+        );
+        final isActive = link.getAttribute('data-file-index') == '$nextIndex';
+        link.setAttribute(
+          'class',
+          '$baseClass${isActive ? ' file-nav-item-active' : ''}',
+        );
+      }
+    }
+
+    main.addEventListener('scroll', ((web.Event _) => updateActiveFile()).toJS);
   }
 
   /// Clears the local reviewer session and returns to the sign-in screen.
