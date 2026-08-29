@@ -20,16 +20,18 @@
 - Two bug fixes found via the live deployment, both direct-to-master (small fixes, not feature-branch-worthy):
   - `review_page.dart` had no error handling around the Supabase persistence calls — a failure there hung the page forever on "Loading…" instead of showing an error. Now wrapped in try/catch like the GitHub fetch already was.
   - RLS on `pull_requests`/`sections` only granted `insert`+`select`, but `upsert()` does an update when a matching row already exists (e.g. reopening a PR loaded during earlier local testing) — no policy allowed that, silently blocked. Fixed via `supabase/migrations/0002_fix_upsert_rls.sql` (added `update` policies).
-- Repo: public, https://github.com/akhilsrivatsa/diffstate. Fixture PR: #1 (multiple test files, not meant to be merged). PRs #2–#5 all merged.
+- **UI redesign merged (PR #6)**: light theme, persistent sidebar (grouped Needs attention/Pending/Reviewed), main content grouped by folder (collapsible), colored progress badges ("N left"/"Done") consistent everywhere, light diff panel with grouped consecutive lines. Went through several rounds of live feedback, not one shot — see `docs/changes/0006-modern-ui-redesign.md` for the full history of what changed and why. Redeployed live.
+- Repo: public, https://github.com/akhilsrivatsa/diffstate. Fixture PR: #1 (multiple test files, not meant to be merged). PRs #2–#6 all merged.
 
 ## In flight
-- Nothing currently in progress. Full deployed app verified working end-to-end (sign in, load PR, review, persistence).
+- Nothing currently in progress. Full deployed app verified working end-to-end (sign in, load PR, review, persistence, new UI).
 
 ## Parked (deliberate, not forgotten)
 - **GitLab adapter**: architecture supports it (`CodeHostAdapter`), not built.
 - **AI filtering / within-diff relationship suggestions**: needs a Gemini API key (free tier, user's own) + one Supabase Edge Function to hold it. Not started.
 - **Private repos**: needs a GitHub App + Edge Function. Not started.
 - **Multi-reviewer visibility**: decided against for v0 — review state stays private per reviewer.
+- **AI context capture** (phase 11, DESIGN.md): fleshed out in detail (chat-listening, AI-vs-human-edit provenance, prompt versioning, unreviewed-work detection, inline prompt overlays, disagreement detection), but needs a design pass (where capture happens, which agent/editor first) before any building starts. Not sequenced yet.
 
 ## Renamed along the way
 - `Hunk` → `DiffChunk`, `anchorHash` → `stableId`, `patch` → `diffText` (jargon cleanup)
