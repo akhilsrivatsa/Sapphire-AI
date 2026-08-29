@@ -177,10 +177,51 @@ User-facing changes also require browser QA against a real PR plus desktop and
 
 ## Deployment
 
-GitHub Pages is the production frontend. `.github/workflows/deploy.yml` builds
-and deploys automatically after a push to `master` that changes `app/**` or the
-workflow itself. Documentation-only changes do not deploy. Backend Edge
-Functions are deployed independently and are never deployed by the Pages job.
+Vercel is the current production host. Deployments use a local Dart release
+build and Vercel's prebuilt output format, so Vercel does not need Dart in its
+remote build image and generated JavaScript is not committed to Git.
+
+- Project: `bharath-raghunaths-projects/diffstate`
+- Production URL: `https://diffstate.vercel.app`
+- Initial production deployment: `dpl_GyzjT7qLHKweGLQKEX82kRCipivX`
+- Verified on 2026-08-29 with `dart-lang/http#1917` and seven live sections.
+
+Prerequisites:
+
+- Dart SDK compatible with `app/pubspec.yaml`.
+- An authenticated Vercel account with access to the DiffState project.
+- Node.js/npm for the pinned Vercel CLI invocation.
+
+First-time project setup:
+
+```sh
+npx --yes vercel@59.10.0 project add diffstate
+npx --yes vercel@59.10.0 link --yes --project diffstate
+```
+
+Build and deploy production:
+
+```sh
+./scripts/prepare-vercel-output.sh
+npx --yes vercel@59.10.0 deploy --prebuilt --prod
+```
+
+The first command runs `dart pub get` and `webdev build --release`, then writes
+only `index.html`, `main.dart.js`, and `styles.css` to `.vercel/output/static`.
+The second command uploads that exact tested artifact. `.vercel/` is local
+project state and must never be committed. Use `vercel inspect URL` after a
+deployment and verify the production URL against a real public PR.
+
+Supabase must allow `https://diffstate.vercel.app/**` in its OAuth redirect URL
+configuration before hosted GitHub sign-in can complete. Backend Edge
+Functions remain separate deployments; deploying the Vercel frontend does not
+deploy or modify anything under `supabase/`.
+
+### Legacy GitHub Pages
+
+`.github/workflows/deploy.yml` is retained as a legacy deployment path but is
+currently blocked. It builds successfully and then fails because GitHub Pages
+is not enabled for the repository.
 
 Current deployment status (2026-08-29): the PR #10 build job succeeded and
 produced a Pages artifact, but deployment failed because GitHub Pages is not

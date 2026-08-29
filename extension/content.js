@@ -3,7 +3,7 @@
 // here — no auth, no data fetching, just detecting a PR page and
 // building a link.
 (function () {
-  const APP_URL = 'https://akhilsrivatsa.github.io/diffstate';
+  const APP_URL = 'https://diffstate.vercel.app';
 
   function parsePrFromUrl() {
     const match = location.pathname.match(/^\/([^/]+)\/([^/]+)\/pull\/(\d+)/);
