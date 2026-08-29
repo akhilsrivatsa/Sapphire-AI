@@ -50,4 +50,52 @@ class GitHubAdapter implements CodeHostAdapter {
 
     return files;
   }
+
+  /// Fetches every open pull request in one repo, newest-updated first,
+  /// including who opened it and who's currently asked to review it --
+  /// enough to filter the list down every way the dashboard needs
+  /// (assigned to you, opened by you, or everything) without a separate
+  /// API call per filter. Works unauthenticated for public repos, same as
+  /// [fetchPullRequestFiles].
+  Future<List<PullRequestSummary>> fetchOpenPullRequests({required String owner, required String repo}) async {
+    final pullRequests = <PullRequestSummary>[];
+    var page = 1;
+
+    while (true) {
+      final uri = Uri.parse('https://api.github.com/repos/$owner/$repo/pulls').replace(
+        queryParameters: {
+          'state': 'open',
+          'sort': 'updated',
+          'direction': 'desc',
+          'per_page': '100',
+          'page': '$page',
+        },
+      );
+      final res = await http.get(uri, headers: {'Accept': 'application/vnd.github+json'});
+      if (res.statusCode != 200) {
+        throw Exception('GitHub API error ${res.statusCode}: ${res.body}');
+      }
+
+      final pageItems = (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+      pullRequests.addAll(
+        pageItems.map(
+          (item) => PullRequestSummary(
+            number: item['number'] as int,
+            title: item['title'] as String,
+            updatedAt: DateTime.parse(item['updated_at'] as String),
+            authorLogin: item['user']['login'] as String,
+            requestedReviewerLogins: (item['requested_reviewers'] as List)
+                .cast<Map<String, dynamic>>()
+                .map((reviewer) => reviewer['login'] as String)
+                .toList(),
+          ),
+        ),
+      );
+
+      if (pageItems.length < 100) break; // last page
+      page += 1;
+    }
+
+    return pullRequests;
+  }
 }

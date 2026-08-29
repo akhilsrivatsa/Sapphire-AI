@@ -57,9 +57,10 @@ class ReviewPage {
   /// shows a sign-in prompt or loads the PR, builds the section list, and
   /// renders the page.
   Future<void> load() async {
-    _renderCentered('<div class="spinner"></div>');
+    _renderCentered(_loadingCard());
 
     try {
+      await restoreSession();
       await handleAuthRedirect();
     } catch (e) {
       _renderCentered('<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>');
@@ -71,7 +72,7 @@ class ReviewPage {
       return;
     }
 
-    _renderCentered('<div class="spinner"></div><p>Loading ${_escapeHtml('$owner/$repo')} #$prNumber…</p>');
+    _renderCentered(_loadingCard(subtitle: 'Loading ${_escapeHtml('$owner/$repo')} #$prNumber…'));
 
     List<ChangedFile> files;
     try {
@@ -172,6 +173,17 @@ class ReviewPage {
   /// that happen before there's a real PR to show.
   void _renderCentered(String innerHtml) {
     _setHtml(outputElement, '<div class="centered-screen">$innerHtml</div>');
+  }
+
+  /// A branded loading state -- spinner under DiffState's mark, with an
+  /// optional line saying what's loading. Used instead of a bare spinner
+  /// so the page never looks broken/blank while a PR is being fetched.
+  String _loadingCard({String? subtitle}) {
+    return '<div class="loading-card">'
+        '<div class="brand-mark brand-mark-lg">◆</div>'
+        '<div class="spinner"></div>'
+        '${subtitle != null ? '<p>$subtitle</p>' : ''}'
+        '</div>';
   }
 
   void _renderSignInPrompt() {

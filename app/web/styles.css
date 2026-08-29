@@ -334,6 +334,23 @@ html, body {
   margin: 0 auto 16px;
 }
 
+.loading-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.loading-card .brand-mark-lg {
+  margin-bottom: 20px;
+  opacity: 0.9;
+}
+
+.loading-card p {
+  color: var(--text-muted);
+  font-size: 14px;
+  margin: 0;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -591,4 +608,116 @@ pre.diff div {
 .quick-approve-btn:hover {
   background: var(--accent);
   color: #fff;
+}
+
+/* --- assigned-PRs dashboard --- */
+
+.dashboard-shell {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 48px 24px;
+}
+
+.dashboard-header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+
+.dashboard-repo {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 13px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.dashboard-filters {
+  display: flex;
+  gap: 4px;
+  margin: 24px 0 20px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dashboard-filter {
+  border: none;
+  background: none;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  border-bottom: 2px solid transparent;
+  transition: all 0.12s ease;
+}
+
+.dashboard-filter:hover {
+  color: var(--text);
+  background: var(--bg-card-hover);
+}
+
+.dashboard-filter-active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.dashboard-empty {
+  color: var(--text-muted);
+  padding: 24px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  text-align: center;
+}
+
+.pr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pr-list-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-light);
+  border-radius: var(--radius);
+  text-decoration: none;
+  color: var(--text);
+  transition: all 0.12s ease;
+}
+
+.pr-list-item:hover {
+  background: var(--accent-dim);
+  border-left-color: var(--accent);
+}
+
+.pr-list-number {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 12.5px;
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.pr-list-title {
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-list-updated {
+  font-size: 11.5px;
+  color: var(--text-faint);
+  flex-shrink: 0;
 }

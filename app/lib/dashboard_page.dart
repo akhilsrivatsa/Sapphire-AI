@@ -1,0 +1,205 @@
+import 'dart:js_interop';
+import 'package:web/web.dart' as web;
+import 'adapters/code_host.dart';
+import 'adapters/github_adapter.dart';
+import 'auth.dart';
+import 'supabase_client.dart';
+
+/// Sets an element's HTML content. Duplicated from `review_page.dart`
+/// rather than shared -- see that file for why (`.toJS` interop detail,
+/// small enough not to be worth a shared module yet).
+void _setHtml(web.HTMLElement element, String html) {
+  element.innerHTML = html.toJS;
+}
+
+/// Which subset of one repo's open pull requests the dashboard is
+/// currently showing. Filtering happens against data already fetched --
+/// switching the filter never re-fetches from GitHub.
+enum _PrFilter {
+  all('All'),
+  needsReview('Needs your review'),
+  submitted('Submitted by you');
+
+  final String label;
+  const _PrFilter(this.label);
+}
+
+/// Shows every open pull request in one repo, with a filter to narrow it
+/// down to just what's asking for your review or what you opened --
+/// so opening DiffState doesn't require already having a PR link in hand.
+///
+/// Scoped to one hardcoded repo and public repos only for now -- see
+/// DESIGN.md's parked "assigned-PRs dashboard" note for the fuller
+/// version (multiple repos, private repos) this could grow into later.
+class DashboardPage {
+  final String owner;
+  final String repo;
+  final web.HTMLElement outputElement;
+
+  List<PullRequestSummary> _pullRequests = [];
+  String? _username;
+  _PrFilter _filter = _PrFilter.all;
+
+  DashboardPage({required this.owner, required this.repo, required this.outputElement});
+
+  /// Handles a returning sign-in redirect if there is one, then either
+  /// shows a sign-in prompt or loads and renders the PR list.
+  Future<void> load() async {
+    _renderCentered(_loadingCard());
+
+    try {
+      await restoreSession();
+      await handleAuthRedirect();
+    } catch (e) {
+      _renderCentered('<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>');
+      return;
+    }
+
+    if (supabase.auth.currentSession == null) {
+      _renderSignInPrompt();
+      return;
+    }
+
+    final metadata = supabase.auth.currentUser?.userMetadata;
+    _username = (metadata?['user_name'] ?? metadata?['preferred_username']) as String?;
+    if (_username == null) {
+      _renderCentered(
+        '<p class="error">Could not read your GitHub username from sign-in. Try signing in again.</p>',
+      );
+      return;
+    }
+
+    try {
+      _pullRequests = await GitHubAdapter().fetchOpenPullRequests(owner: owner, repo: repo);
+    } catch (e) {
+      _renderCentered('<p class="error">Failed to load pull requests: ${_escapeHtml(e.toString())}</p>');
+      return;
+    }
+
+    _render();
+  }
+
+  void _renderCentered(String innerHtml) {
+    _setHtml(outputElement, '<div class="centered-screen">$innerHtml</div>');
+  }
+
+  /// A branded loading state -- spinner under DiffState's mark. Used
+  /// instead of a bare spinner so the page never looks broken/blank while
+  /// pull requests are being fetched.
+  String _loadingCard() {
+    return '<div class="loading-card">'
+        '<div class="brand-mark brand-mark-lg">◆</div>'
+        '<div class="spinner"></div>'
+        '</div>';
+  }
+
+  void _renderSignInPrompt() {
+    _setHtml(
+      outputElement,
+      '<div class="centered-screen">'
+      '<div class="sign-in-card">'
+      '<div class="brand-mark brand-mark-lg">◆</div>'
+      '<h1>DiffState</h1>'
+      '<p>Sign in with GitHub to see pull requests in ${_escapeHtml('$owner/$repo')}</p>'
+      '<button id="sign-in-btn">Sign in with GitHub</button>'
+      '</div>'
+      '</div>',
+    );
+    final button = outputElement.querySelector('#sign-in-btn') as web.HTMLButtonElement;
+    button.addEventListener(
+      'click',
+      ((web.Event _) {
+        signInWithGitHub();
+      }).toJS,
+    );
+  }
+
+  /// Every pull request matching the currently selected filter, already
+  /// sorted newest-updated first (the order [fetchOpenPullRequests]
+  /// returned them in).
+  List<PullRequestSummary> get _visiblePullRequests {
+    switch (_filter) {
+      case _PrFilter.all:
+        return _pullRequests;
+      case _PrFilter.needsReview:
+        return _pullRequests.where((pr) => pr.requestedReviewerLogins.contains(_username)).toList();
+      case _PrFilter.submitted:
+        return _pullRequests.where((pr) => pr.authorLogin == _username).toList();
+    }
+  }
+
+  void _render() {
+    final buffer = StringBuffer();
+    buffer.writeln('<div class="dashboard-shell">');
+    buffer.writeln('<div class="dashboard-header">');
+    buffer.writeln('<span class="brand-mark">◆</span> DiffState');
+    buffer.writeln('<div class="dashboard-repo">${_escapeHtml('$owner/$repo')}</div>');
+    buffer.writeln('</div>');
+
+    buffer.writeln('<div class="dashboard-filters">');
+    for (final filter in _PrFilter.values) {
+      final activeClass = filter == _filter ? 'dashboard-filter-active' : '';
+      buffer.writeln('<button class="dashboard-filter $activeClass" data-filter="${filter.name}">${filter.label}</button>');
+    }
+    buffer.writeln('</div>');
+
+    final visible = _visiblePullRequests;
+    if (visible.isEmpty) {
+      buffer.writeln('<p class="dashboard-empty">${_escapeHtml(_emptyTextFor(_filter))}</p>');
+    } else {
+      buffer.writeln('<div class="pr-list">');
+      for (final pr in visible) {
+        buffer.writeln(
+          '<a class="pr-list-item" href="?owner=${Uri.encodeComponent(owner)}'
+          '&repo=${Uri.encodeComponent(repo)}&pr=${pr.number}">'
+          '<span class="pr-list-number">#${pr.number}</span>'
+          '<span class="pr-list-title">${_escapeHtml(pr.title)}</span>'
+          '<span class="pr-list-updated">${_timeAgo(pr.updatedAt)}</span>'
+          '</a>',
+        );
+      }
+      buffer.writeln('</div>');
+    }
+
+    buffer.writeln('</div>');
+    _setHtml(outputElement, buffer.toString());
+    _attachFilterListeners();
+  }
+
+  String _emptyTextFor(_PrFilter filter) => switch (filter) {
+    _PrFilter.all => 'No open pull requests here right now.',
+    _PrFilter.needsReview => 'Nothing waiting on your review right now.',
+    _PrFilter.submitted => "You don't have any open pull requests here right now.",
+  };
+
+  /// Wires up the filter tabs. Switching filters only changes which of
+  /// the already-fetched pull requests are shown -- no re-fetch.
+  void _attachFilterListeners() {
+    final buttons = outputElement.querySelectorAll('button.dashboard-filter');
+    for (var i = 0; i < buttons.length; i++) {
+      final button = buttons.item(i) as web.HTMLButtonElement;
+      final filter = _PrFilter.values.byName(button.getAttribute('data-filter')!);
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          _filter = filter;
+          _render();
+        }).toJS,
+      );
+    }
+  }
+
+  /// A short "how long ago" label for a timestamp, e.g. "3h ago" -- plain
+  /// English, coarse on purpose (this is a glance-at-it list, not
+  /// somewhere exact timing matters).
+  String _timeAgo(DateTime dateTime) {
+    final elapsed = DateTime.now().toUtc().difference(dateTime.toUtc());
+    if (elapsed.inMinutes < 1) return 'just now';
+    if (elapsed.inHours < 1) return '${elapsed.inMinutes}m ago';
+    if (elapsed.inDays < 1) return '${elapsed.inHours}h ago';
+    return '${elapsed.inDays}d ago';
+  }
+
+  String _escapeHtml(String text) =>
+      text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
