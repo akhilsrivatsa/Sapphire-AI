@@ -30,9 +30,8 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 
 6. ✅ Browser extension — floating button on github.com PR pages, links out to the app (thin launcher only, no logic). App URL hardcoded to `localhost:8080` until the app is deployed
 7. ✅ Real Supabase persistence + GitHub sign-in (zero scopes) — state syncs across devices. Per-reviewer by design (see Data model). Local storage deleted. See `docs/changes/0004-supabase-persistence.md`
-8. GitLab adapter — implements the existing `CodeHostAdapter` interface, no changes elsewhere
 9. AI-assisted filtering / within-diff relationship suggestions — scoped to relationships *within* one diff, not a whole-repo graph. Approach undecided between an LLM call (Gemini, free tier, via one Supabase Edge Function to hold the key) and deterministic parsing (tree-sitter) — see Parked ideas. If an LLM is used: must be explicit opt-in, clearly disclosed, never on by default — sending someone's code to a third-party LLM is their call to make, not ours to make for them (sharper once private repos are involved). Bring-your-own-key is the likely path for companies who won't accept it going through our own provider relationship. The Edge Function itself also needs abuse/cost rate-limiting once real users exist
-10. Private repo support — needs a GitHub App (not OAuth) with per-repo install + a small Edge Function to hold its key. No code content would be persisted anywhere even then — diffs are fetched live and rendered in the browser; only section metadata (hashes, line numbers, status) goes to Supabase, never the code itself. Real trust barrier regardless: an early, unproven tool likely can't get private-repo trust from security-conscious companies without a track record — start with public repos / friendlier early adopters, not enterprise, on day one
+10. ✅ Private repo support — a GitHub App (separate from the sign-in OAuth App), installed per-repo, with a Supabase Edge Function holding its key. No code content is persisted anywhere — diffs are fetched live through the Edge Function and rendered in the browser; only section metadata (hashes, line numbers, status) goes to Supabase, same as the public-repo path. See `docs/changes/0007-private-repo-support.md`
 11. **AI context capture** — the actual differentiator from an automated-review tool like CodeRabbit (see the "genuinely different category" discussion earlier): DiffState never judges code, it helps a human reviewer with context an AI coding agent has but a plain diff loses. Not scoped/sequenced in detail yet, but the shape of it:
     - A tool that listens to AI coding-agent chat sessions (not just the final diff).
     - Identify which code blocks are unedited AI output vs. blocks the human went back and edited afterward — provenance, not just "AI wrote this PR." Unedited AI output is the least human-vetted code and should get review priority.
@@ -46,7 +45,7 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 - AI context capture (pulling suggestion/edit/reasoning out of a coding agent session — see phase 11)
 - Multi-reviewer visibility — each reviewer's decisions stay private to them, decided deliberately
 - Full-repo dependency graph / deep static analysis
-- GitLab, private repos (see phases above — designed for, not built)
+- **GitLab — explicitly dropped, not deferred.** The `CodeHostAdapter` interface still supports adding it cleanly later if that ever changes, but it's not on the roadmap. Focus is GitHub only.
 
 ## Process
 
@@ -55,9 +54,9 @@ Feature work goes through a real branch + GitHub PR (not straight to `master`) �
 ## Architecture & tech stack
 
 - **Frontend**: Dart + HTML/CSS (`package:web`, real DOM — not Flutter Web). Chosen for the user's existing fluency with this stack.
-- **Backend**: Supabase (hosted Postgres + REST API + auth). No custom server. Access control via row-level security, not a trusted middle tier.
+- **Backend**: Supabase (hosted Postgres + REST API + auth). No custom server we run ourselves. One Supabase Edge Function (`supabase/functions/github-app-pr-files/`) exists to hold the private-repo GitHub App's private key — the only server-side code in the whole project, and only because that key genuinely can't live in the browser. Access control otherwise via row-level security, not a trusted middle tier.
 - **Browser extension**: separate codebase, vanilla JS/TS (Manifest V3 requires this — no Dart option). Thin launcher only: detect a PR page, inject one icon, build a link into the app.
-- **Platform adapters**: `CodeHostAdapter` interface (`app/lib/adapters/code_host.dart`) — `GitHubAdapter` is the only implementation. Nothing outside a specific adapter file is allowed to depend on GitHub/GitLab details directly. GitLab later = one new adapter file, nothing else changes.
+- **Platform adapters**: `CodeHostAdapter` interface (`app/lib/adapters/code_host.dart`) — `GitHubAdapter` (public repos) and `GitHubAppAdapter` (private repos, via a GitHub App + Supabase Edge Function) are the two implementations. Nothing outside a specific adapter file is allowed to depend on GitHub's own details directly. Kept platform-neutral in shape even though GitLab itself is explicitly dropped (see out-of-scope section).
 - **Diff parsing**: `app/lib/diff.dart` — platform-agnostic, works on any unified diff text regardless of which adapter fetched it, since unified diff is a plain git format, not a GitHub invention.
 - **Auth**: "Sign in with GitHub" requesting zero scopes — proves identity only, grants no repo access. Public repos are read unauthenticated via GitHub's API (works fine, just at a lower rate limit — 60/hr vs. 5000/hr authenticated).
 - **Persistence**: Supabase, per reviewer (`app/lib/persistence.dart`, `app/lib/auth.dart`). Syncs across devices — see `docs/changes/0004-supabase-persistence.md` for the full writeup.
