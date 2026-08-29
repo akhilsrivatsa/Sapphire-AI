@@ -29,7 +29,19 @@ class PullRequestSummary {
   final String title;
   final DateTime updatedAt;
 
-  PullRequestSummary({required this.number, required this.title, required this.updatedAt});
+  /// The GitHub username of whoever opened this PR.
+  final String authorLogin;
+
+  /// Usernames of everyone currently asked to review this PR.
+  final List<String> requestedReviewerLogins;
+
+  PullRequestSummary({
+    required this.number,
+    required this.title,
+    required this.updatedAt,
+    required this.authorLogin,
+    required this.requestedReviewerLogins,
+  });
 }
 
 /// What every code-hosting platform has to implement in order to be

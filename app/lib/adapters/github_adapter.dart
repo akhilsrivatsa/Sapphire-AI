@@ -51,48 +51,51 @@ class GitHubAdapter implements CodeHostAdapter {
     return files;
   }
 
-  /// Finds open pull requests in one repo where review was requested from
-  /// [username], using GitHub's search API. Works unauthenticated for
-  /// public repos, same as [fetchPullRequestFiles].
-  Future<List<PullRequestSummary>> fetchAssignedPullRequests({
-    required String owner,
-    required String repo,
-    required String username,
-  }) {
-    return _searchPullRequests('repo:$owner/$repo is:pr is:open review-requested:$username');
-  }
+  /// Fetches every open pull request in one repo, newest-updated first,
+  /// including who opened it and who's currently asked to review it --
+  /// enough to filter the list down every way the dashboard needs
+  /// (assigned to you, opened by you, or everything) without a separate
+  /// API call per filter. Works unauthenticated for public repos, same as
+  /// [fetchPullRequestFiles].
+  Future<List<PullRequestSummary>> fetchOpenPullRequests({required String owner, required String repo}) async {
+    final pullRequests = <PullRequestSummary>[];
+    var page = 1;
 
-  /// Finds open pull requests in one repo opened by [username].
-  Future<List<PullRequestSummary>> fetchAuthoredPullRequests({
-    required String owner,
-    required String repo,
-    required String username,
-  }) {
-    return _searchPullRequests('repo:$owner/$repo is:pr is:open author:$username');
-  }
+    while (true) {
+      final uri = Uri.parse('https://api.github.com/repos/$owner/$repo/pulls').replace(
+        queryParameters: {
+          'state': 'open',
+          'sort': 'updated',
+          'direction': 'desc',
+          'per_page': '100',
+          'page': '$page',
+        },
+      );
+      final res = await http.get(uri, headers: {'Accept': 'application/vnd.github+json'});
+      if (res.statusCode != 200) {
+        throw Exception('GitHub API error ${res.statusCode}: ${res.body}');
+      }
 
-  /// Runs one GitHub search-API query for pull requests, newest-updated
-  /// first. Shared by [fetchAssignedPullRequests] and
-  /// [fetchAuthoredPullRequests] -- same request/response shape, only the
-  /// search qualifiers differ.
-  Future<List<PullRequestSummary>> _searchPullRequests(String query) async {
-    final uri = Uri.parse('https://api.github.com/search/issues').replace(
-      queryParameters: {'q': query, 'sort': 'updated', 'order': 'desc'},
-    );
-    final res = await http.get(uri, headers: {'Accept': 'application/vnd.github+json'});
-    if (res.statusCode != 200) {
-      throw Exception('GitHub search API error ${res.statusCode}: ${res.body}');
-    }
-
-    final items = (jsonDecode(res.body)['items'] as List).cast<Map<String, dynamic>>();
-    return items
-        .map(
+      final pageItems = (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+      pullRequests.addAll(
+        pageItems.map(
           (item) => PullRequestSummary(
             number: item['number'] as int,
             title: item['title'] as String,
             updatedAt: DateTime.parse(item['updated_at'] as String),
+            authorLogin: item['user']['login'] as String,
+            requestedReviewerLogins: (item['requested_reviewers'] as List)
+                .cast<Map<String, dynamic>>()
+                .map((reviewer) => reviewer['login'] as String)
+                .toList(),
           ),
-        )
-        .toList();
+        ),
+      );
+
+      if (pageItems.length < 100) break; // last page
+      page += 1;
+    }
+
+    return pullRequests;
   }
 }
