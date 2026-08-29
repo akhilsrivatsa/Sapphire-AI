@@ -6,6 +6,7 @@ import 'adapters/code_host.dart';
 import 'adapters/github_adapter.dart';
 import 'adapters/github_app_adapter.dart';
 import 'agent_context.dart';
+import 'agent_context_manifest.dart';
 import 'auth.dart';
 import 'demo_review.dart';
 import 'diff.dart';
@@ -47,7 +48,6 @@ class ReviewPage {
   final Map<String, String> _diffTextBySectionId = {};
 
   /// Captured agent activity keyed to the section it produced or changed.
-  /// Empty for normal PRs until the capture pipeline is built.
   final Map<String, AgentContext> _agentContextBySectionId = {};
 
   /// Which folder groups are currently collapsed, by folder path. Persists
@@ -145,6 +145,7 @@ class ReviewPage {
 
     final chunksByStableId = <String, DiffChunk>{};
     for (final file in files) {
+      if (file.path == agentContextManifestPath) continue;
       if (file.diffText == null) {
         continue; // Binary or too-large file, nothing to show.
       }
@@ -166,6 +167,7 @@ class ReviewPage {
     final Map<String, String> sectionIdByStableId;
     final Map<String, ReviewStatus> savedState;
     Map<String, SectionCodeContext> codeContextByStableId;
+    Map<String, AgentContext> agentContextByStableId;
     if (persistReviewState) {
       try {
         final pullRequestId = await upsertPullRequest(
@@ -206,8 +208,19 @@ class ReviewPage {
       codeContextByStableId = {};
     }
 
+    try {
+      agentContextByStableId = await loadAgentContextManifest(
+        files,
+        chunksByFilePath,
+      );
+    } catch (e) {
+      web.console.error('Agent context manifest failed: $e'.toJS);
+      agentContextByStableId = {};
+    }
+
     _sections = [];
     _diffTextBySectionId.clear();
+    _agentContextBySectionId.clear();
     for (final entry in chunksByStableId.entries) {
       final stableId = entry.key;
       final chunk = entry.value;
@@ -228,6 +241,10 @@ class ReviewPage {
         ),
       );
       _diffTextBySectionId[sectionId] = chunk.diffText;
+      final agentContext = agentContextByStableId[stableId];
+      if (agentContext != null) {
+        _agentContextBySectionId[sectionId] = agentContext;
+      }
     }
 
     _render();
