@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:supabase/supabase.dart';
 import 'package:web/web.dart' as web;
+
 import 'supabase_client.dart';
 
 const _sessionStorageKey = 'diffstate.session';
@@ -61,16 +62,36 @@ Future<void> signInWithGitHub() async {
 /// normal case on every other page load.
 Future<void> handleAuthRedirect() async {
   final uri = Uri.parse(web.window.location.href);
+  final authError =
+      uri.queryParameters['error_description'] ?? uri.queryParameters['error'];
+  if (authError != null) {
+    _removeAuthParameters(uri);
+    throw Exception(authError);
+  }
   if (!uri.queryParameters.containsKey('code')) return;
 
   await supabase.auth.getSessionFromUrl(uri);
 
-  // Remove the one-time code from the URL so refreshing the page doesn't
-  // try to reuse it (it's already been spent).
+  _removeAuthParameters(uri);
+}
+
+/// Removes one-time OAuth values so refresh cannot repeat a completed flow.
+void _removeAuthParameters(Uri uri) {
   final remainingParams = {
     for (final entry in uri.queryParameters.entries)
-      if (entry.key != 'code') entry.key: entry.value,
+      if (!const {
+        'code',
+        'error',
+        'error_code',
+        'error_description',
+      }.contains(entry.key))
+        entry.key: entry.value,
   };
-  final cleanUrl = uri.replace(queryParameters: remainingParams);
+  final cleanUrl = uri.replace(
+    queryParameters: remainingParams.isEmpty ? null : remainingParams,
+  );
   web.window.history.replaceState(null, '', cleanUrl.toString());
 }
+
+/// Clears the saved DiffState session on this browser.
+Future<void> signOutOfDiffState() => supabase.auth.signOut();

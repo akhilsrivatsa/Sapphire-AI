@@ -36,5 +36,6 @@ void main() {
     repo: repo,
     prNumber: prNumber,
     outputElement: outputElement,
+    persistReviewState: params['preview'] != '1',
   ).load();
 }

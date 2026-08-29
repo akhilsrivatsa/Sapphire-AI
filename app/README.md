@@ -19,6 +19,13 @@ The local agent-context UI can be opened without authentication or network data 
 http://127.0.0.1:8080/?demo=agent-context
 ```
 
+A real public GitHub PR can be loaded locally without starting OAuth by adding
+`preview=1`. Review decisions remain in memory in this mode:
+
+```
+http://127.0.0.1:8080/?owner=akhilsrivatsa&repo=diffstate&pr=1&preview=1
+```
+
 To build a production version ready for deployment,
 use the `webdev build` command:
 

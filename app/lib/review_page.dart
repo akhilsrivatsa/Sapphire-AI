@@ -11,6 +11,7 @@ import 'demo_review.dart';
 import 'diff.dart';
 import 'models.dart';
 import 'persistence.dart';
+import 'reviewer_identity.dart';
 import 'supabase_client.dart';
 import 'tree_sitter/pr_analysis.dart';
 
@@ -57,6 +58,7 @@ class ReviewPage {
 
   AgentContextFilter _agentContextFilter = AgentContextFilter.all;
   String? _openAgentContextSectionId;
+  String? _accountError;
 
   ReviewPage({
     required this.owner,
@@ -85,18 +87,20 @@ class ReviewPage {
   Future<void> load() async {
     _renderCentered('<div class="spinner"></div>');
 
-    try {
-      await handleAuthRedirect();
-    } catch (e) {
-      _renderCentered(
-        '<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>',
-      );
-      return;
-    }
+    if (persistReviewState) {
+      try {
+        await handleAuthRedirect();
+      } catch (e) {
+        _renderCentered(
+          '<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>',
+        );
+        return;
+      }
 
-    if (supabase.auth.currentSession == null) {
-      _renderSignInPrompt();
-      return;
+      if (supabase.auth.currentSession == null) {
+        _renderSignInPrompt();
+        return;
+      }
     }
 
     _renderCentered(
@@ -159,28 +163,34 @@ class ReviewPage {
       chunksByFilePath.putIfAbsent(chunk.filePath, () => []).add(chunk);
     }
 
-    final String pullRequestId;
     final Map<String, String> sectionIdByStableId;
     final Map<String, ReviewStatus> savedState;
     Map<String, SectionCodeContext> codeContextByStableId;
-    try {
-      pullRequestId = await upsertPullRequest(
-        owner: owner,
-        repo: repo,
-        number: prNumber,
-      );
-      sectionIdByStableId = await upsertSections(
-        pullRequestId: pullRequestId,
-        chunks: chunksByStableId.values.toList(),
-      );
-      savedState = await loadReviewStates(
-        sectionIds: sectionIdByStableId.values.toList(),
-      );
-    } catch (e) {
-      _renderCentered(
-        '<p class="error">Failed to load review state: ${_escapeHtml(e.toString())}</p>',
-      );
-      return;
+    if (persistReviewState) {
+      try {
+        final pullRequestId = await upsertPullRequest(
+          owner: owner,
+          repo: repo,
+          number: prNumber,
+        );
+        sectionIdByStableId = await upsertSections(
+          pullRequestId: pullRequestId,
+          chunks: chunksByStableId.values.toList(),
+        );
+        savedState = await loadReviewStates(
+          sectionIds: sectionIdByStableId.values.toList(),
+        );
+      } catch (e) {
+        _renderCentered(
+          '<p class="error">Failed to load review state: ${_escapeHtml(e.toString())}</p>',
+        );
+        return;
+      }
+    } else {
+      sectionIdByStableId = {
+        for (final stableId in chunksByStableId.keys) stableId: stableId,
+      };
+      savedState = {};
     }
 
     try {
@@ -229,20 +239,59 @@ class ReviewPage {
     _setHtml(outputElement, '<div class="centered-screen">$innerHtml</div>');
   }
 
+  /// Shows either the hosted sign-in flow or a safe local preview option.
   void _renderSignInPrompt() {
+    final isLocal =
+        Uri.base.host == '127.0.0.1' ||
+        Uri.base.host == 'localhost' ||
+        Uri.base.host == '::1';
+    final previewParameters = {...Uri.base.queryParameters, 'preview': '1'};
+    final previewUrl = Uri.base
+        .replace(queryParameters: previewParameters)
+        .toString();
+    final heading = isLocal
+        ? 'Preview this review locally'
+        : 'Continue to this review';
+    final intro = isLocal
+        ? 'This local build can load the public pull request without using any saved GitHub account.'
+        : 'Use your own GitHub identity. The repository below is the review target, not the account you are signing in as.';
+    final action = isLocal
+        ? '<a class="button-link auth-primary" href="${_escapeHtml(previewUrl)}">Preview this PR</a>'
+        : '<button id="sign-in-btn">Continue with GitHub</button>';
+    final permissionNote = isLocal
+        ? '<div class="auth-permission-note">'
+              '<span class="auth-permission-dot auth-preview-dot"></span>'
+              '<span><strong>Local preview</strong>Review decisions reset when this page reloads</span>'
+              '</div>'
+        : '<div class="auth-permission-note">'
+              '<span class="auth-permission-dot"></span>'
+              '<span><strong>Identity only</strong>No repository permissions requested</span>'
+              '</div>';
+    final switchNote = isLocal
+        ? ''
+        : '<p class="auth-switch-note">GitHub will use the account active in this browser. To review as someone else, switch accounts on GitHub first.</p>';
+
     _setHtml(
       outputElement,
-      '<div class="centered-screen">'
+      '<div class="centered-screen auth-screen">'
+      '<div class="auth-brand"><span class="brand-mark">◆</span>DiffState</div>'
       '<div class="sign-in-card">'
-      '<div class="brand-mark brand-mark-lg">◆</div>'
-      '<h1>DiffState</h1>'
-      '<p>Sign in with GitHub to review ${_escapeHtml('$owner/$repo')} <span class="pr-number">#$prNumber</span></p>'
-      '<button id="sign-in-btn">Sign in with GitHub</button>'
+      '<span class="auth-kicker">Pull request review</span>'
+      '<h1>$heading</h1>'
+      '<p class="auth-intro">$intro</p>'
+      '<div class="auth-review-target">'
+      '<span>Repository</span>'
+      '<strong>${_escapeHtml('$owner/$repo')}</strong>'
+      '<code>PR #$prNumber</code>'
+      '</div>'
+      '$action'
+      '$permissionNote'
+      '$switchNote'
       '</div>'
       '</div>',
     );
-    final button =
-        outputElement.querySelector('#sign-in-btn') as web.HTMLButtonElement;
+    final button = outputElement.querySelector('#sign-in-btn');
+    if (button == null) return;
     button.addEventListener(
       'click',
       ((web.Event _) {
@@ -285,8 +334,11 @@ class ReviewPage {
     buffer.writeln('<div class="app-shell$drawerClass">');
 
     buffer.writeln('<aside class="sidebar">');
+    final previewBadge = persistReviewState
+        ? ''
+        : '<span class="preview-mode-badge">Preview</span>';
     buffer.writeln(
-      '<div class="sidebar-brand"><span class="brand-mark">◆</span>DiffState</div>',
+      '<div class="sidebar-brand"><span class="brand-mark">◆</span>DiffState$previewBadge</div>',
     );
     buffer.writeln('<div class="sidebar-pr">');
     buffer.writeln('<div class="pr-repo">${_escapeHtml('$owner/$repo')}</div>');
@@ -302,6 +354,9 @@ class ReviewPage {
       buffer.writeln(_renderAgentContextSummary());
     }
     buffer.writeln(_renderFileNav(visibleFilePaths, allFilePaths));
+    if (persistReviewState && supabase.auth.currentUser != null) {
+      buffer.writeln(_renderReviewerAccount());
+    }
     buffer.writeln('</aside>');
 
     buffer.writeln('<main class="main-content">');
@@ -393,6 +448,7 @@ class ReviewPage {
     _attachGroupToggleListeners();
     _attachAgentContextListeners();
     _attachFilterListeners();
+    _attachReviewerAccountListeners();
   }
 
   /// Returns unique file paths in their existing review order.
@@ -425,6 +481,34 @@ class ReviewPage {
         '<div><strong>$humanEdited</strong><span>human edited</span></div>'
         '<div><strong>$disagreements</strong><span>disagreement</span></div>'
         '</div>'
+        '</div>';
+  }
+
+  /// Renders the current reviewer separately from the repository identity.
+  String _renderReviewerAccount() {
+    final user = supabase.auth.currentUser!;
+    final identity = ReviewerIdentity.fromMetadata(
+      metadata: user.userMetadata,
+      email: user.email,
+    );
+    final avatar = identity.avatarUrl == null
+        ? '<span>${_escapeHtml(identity.initials)}</span>'
+        : '<img src="${_escapeHtml(identity.avatarUrl!)}" alt="">';
+    final error = _accountError == null
+        ? ''
+        : '<p class="account-error" role="alert">${_escapeHtml(_accountError!)}</p>';
+
+    return '<div class="reviewer-account">'
+        '<div class="reviewer-account-row">'
+        '<div class="reviewer-avatar">$avatar</div>'
+        '<div class="reviewer-copy">'
+        '<span>Reviewer</span>'
+        '<strong>${_escapeHtml(identity.displayName)}</strong>'
+        '<small>${_escapeHtml(identity.supportingText)}</small>'
+        '</div>'
+        '<button class="sign-out-btn" aria-label="Sign out ${_escapeHtml(identity.displayName)}">Sign out</button>'
+        '</div>'
+        '$error'
         '</div>';
   }
 
@@ -873,6 +957,39 @@ class ReviewPage {
     }
   }
 
+  /// Wires the account footer's sign-out action when a reviewer is present.
+  void _attachReviewerAccountListeners() {
+    final button = outputElement.querySelector('button.sign-out-btn');
+    if (button == null) return;
+    button.addEventListener(
+      'click',
+      ((web.Event _) {
+        _signOut();
+      }).toJS,
+    );
+  }
+
+  /// Clears the local reviewer session and returns to the sign-in screen.
+  Future<void> _signOut() async {
+    _accountError = null;
+    final button = outputElement.querySelector(
+      'button.sign-out-btn',
+    ) as web.HTMLButtonElement?;
+    button?.disabled = true;
+
+    try {
+      await signOutOfDiffState();
+      _sections = [];
+      _diffTextBySectionId.clear();
+      _agentContextBySectionId.clear();
+      _renderSignInPrompt();
+    } catch (error) {
+      _accountError = 'Could not sign out. Please try again.';
+      web.console.error('Failed to sign out: $error'.toJS);
+      _render();
+    }
+  }
+
   /// Updates one review decision and persists it for real PRs.
   void _setStatus(String sectionId, ReviewStatus status) {
     final section = _sections.firstWhere((s) => s.id == sectionId);
@@ -960,5 +1077,7 @@ class ReviewPage {
   String _escapeHtml(String text) => text
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;');
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
 }

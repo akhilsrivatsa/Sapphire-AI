@@ -18,6 +18,10 @@ This change builds the first review experience for that information. It delibera
 
 **Responsive pass**: the existing review workspace now has mobile behavior for the sidebar, file navigation, filters, diff cards, action controls, and agent drawer. The page itself has no horizontal overflow at 390 px; intentionally wide controls and code use their own local scrolling regions.
 
+**Unambiguous account handling**: the sign-in screen now labels the repository as the review target instead of letting its owner look like the current account. Once signed in, the sidebar shows the actual reviewer identity from GitHub metadata and provides a visible sign-out action. OAuth errors are cleaned from the callback URL and shown instead of silently falling through.
+
+**Safe localhost preview**: local builds no longer send reviewers into an OAuth flow that may fall back to the hosted site when localhost is not in Supabase's redirect allowlist. The sign-in screen offers an explicit public-PR preview instead. `preview=1` loads real GitHub data, keeps decisions in memory, and marks the sidebar as Preview; hosted review still requires GitHub identity and persists decisions normally.
+
 ## How it fits together
 
 The review page owns a map from section id to `AgentContext`. A real PR currently leaves this map empty. The demo route fills it with local fixture data, so the UI can be evaluated before committing to a capture source or database schema.
@@ -29,7 +33,7 @@ This keeps the phase 11A frontend contract useful for the next phase without pre
 ## What was actually tested
 
 - `dart analyze` with no issues.
-- `dart test`: 15 tests passed, including five new filter/model tests and the existing ten tree-sitter tests.
+- `dart test`: 19 tests passed, including agent-context filters, reviewer identity fallbacks and avatar validation, and the existing tree-sitter tests.
 - `webdev build --release` completed successfully.
 - Compiled app tested in the in-app browser at the default 1280 x 720 viewport, 1024 x 768, and 390 x 844.
 - Verified all four filters, including automatic drawer closure when the selected section is filtered out.
