@@ -52,4 +52,4 @@ Nothing about the review flow itself changed once files are fetched — same `sp
 - `dart analyze` clean.
 - Public repo path re-tested after these changes to confirm no regression (it doesn't touch the App path at all unless the public fetch 404s).
 - Full private-repo flow tested for real: created the GitHub App, converted and set its key as a Supabase secret, deployed the Edge Function via the Supabase CLI, installed the App on an actual private repo, and opened a real PR from it through DiffState — loaded and reviewed successfully.
-- **Not tested**: what the "install DiffState" prompt actually looks like/does for a repo where the App genuinely isn't installed (the manual testing so far went straight to "App installed, it works" — worth a quick check that the not-installed path renders correctly too).
+- The "install DiffState" prompt was also confirmed against a nonexistent repo (same fallback path as private-and-not-installed) — showed the expected message instead of a broken error.
