@@ -8,6 +8,7 @@ import 'diff.dart';
 import 'models.dart';
 import 'persistence.dart';
 import 'supabase_client.dart';
+import 'tree_sitter/pr_analysis.dart';
 
 /// Sets an element's HTML content. A plain Dart String can't be assigned to
 /// `innerHTML` directly — the browser API requires the JS interop wrapper,
@@ -111,9 +112,15 @@ class ReviewPage {
       return;
     }
 
+    final chunksByFilePath = <String, List<DiffChunk>>{};
+    for (final chunk in chunksByStableId.values) {
+      chunksByFilePath.putIfAbsent(chunk.filePath, () => []).add(chunk);
+    }
+
     final String pullRequestId;
     final Map<String, String> sectionIdByStableId;
     final Map<String, ReviewStatus> savedState;
+    Map<String, SectionCodeContext> codeContextByStableId;
     try {
       pullRequestId = await upsertPullRequest(owner: owner, repo: repo, number: prNumber);
       sectionIdByStableId = await upsertSections(
@@ -126,11 +133,23 @@ class ReviewPage {
       return;
     }
 
+    try {
+      codeContextByStableId = await analyzeChangedFiles(files, chunksByFilePath);
+    } catch (e) {
+      // Best-effort feature -- classification/relationship data is a
+      // labeling aid, not something the rest of the review flow depends
+      // on, so a failure here shouldn't block showing the PR at all.
+      web.console.error('Tree-sitter analysis failed: $e'.toJS);
+      codeContextByStableId = {};
+    }
+
     _sections = [];
     _diffTextBySectionId.clear();
     for (final entry in chunksByStableId.entries) {
+      final stableId = entry.key;
       final chunk = entry.value;
-      final sectionId = sectionIdByStableId[entry.key]!;
+      final sectionId = sectionIdByStableId[stableId]!;
+      final codeContext = codeContextByStableId[stableId];
       _sections.add(
         Section(
           id: sectionId,
@@ -138,6 +157,8 @@ class ReviewPage {
           startLine: chunk.startLine,
           endLine: chunk.endLine,
           isSimple: chunk.isSimple,
+          codeKind: codeContext?.kind,
+          relatedSectionIds: codeContext?.relatedStableIds.map((id) => sectionIdByStableId[id]!).toSet(),
           status: savedState[sectionId], // null if this section hasn't been reviewed before
         ),
       );
@@ -382,9 +403,15 @@ class ReviewPage {
     final statusClass = section.status != null ? 'section-status-${section.status!.dbValue}' : '';
 
     final buffer = StringBuffer();
-    buffer.writeln('<div class="section $resolvedClass $statusClass">');
+    buffer.writeln('<div class="section $resolvedClass $statusClass" id="section-${section.id}">');
     if (section.isSimple) {
       buffer.writeln('<span class="simple-badge">quick</span>');
+    }
+    if (section.codeKind != null) {
+      buffer.writeln('<span class="kind-badge kind-badge-${section.codeKind}">${section.codeKind}</span>');
+    }
+    if (section.relatedSectionIds.isNotEmpty) {
+      buffer.writeln(_renderRelatedLinks(section.relatedSectionIds));
     }
     buffer.writeln('<pre class="diff">${_renderDiffLines(diffText)}</pre>');
     buffer.writeln('<div class="section-actions">');
@@ -503,6 +530,32 @@ class ReviewPage {
     flushGroup();
 
     return buffer.toString();
+  }
+
+  /// Renders clickable chips for sections that plausibly relate to this
+  /// one (a definition and its within-diff usages) -- clicking one jumps
+  /// straight to it, using the section-level anchor ids set in
+  /// [_renderSection]. A guess to help pick review order, not a
+  /// guarantee, so it's labeled "may relate to" rather than stated
+  /// flatly.
+  String _renderRelatedLinks(Set<String> relatedSectionIds) {
+    final buffer = StringBuffer();
+    buffer.writeln('<div class="related-links">May relate to: ');
+    for (final relatedId in relatedSectionIds) {
+      final related = _sections.firstWhere((s) => s.id == relatedId);
+      buffer.writeln(
+        '<a href="#section-$relatedId" class="related-chip">${_escapeHtml(_basename(related.filePath))}</a>',
+      );
+    }
+    buffer.writeln('</div>');
+    return buffer.toString();
+  }
+
+  /// The last path segment of a file path, e.g. "review_page.dart" for
+  /// "lib/review_page.dart" -- used to keep related-section chips short.
+  String _basename(String filePath) {
+    final slash = filePath.lastIndexOf('/');
+    return slash == -1 ? filePath : filePath.substring(slash + 1);
   }
 
   String _escapeHtml(String text) =>
