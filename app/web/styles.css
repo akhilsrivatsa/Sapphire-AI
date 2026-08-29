@@ -334,6 +334,23 @@ html, body {
   margin: 0 auto 16px;
 }
 
+.loading-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.loading-card .brand-mark-lg {
+  margin-bottom: 20px;
+  opacity: 0.9;
+}
+
+.loading-card p {
+  color: var(--text-muted);
+  font-size: 14px;
+  margin: 0;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
