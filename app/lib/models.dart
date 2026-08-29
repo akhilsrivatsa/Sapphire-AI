@@ -63,6 +63,18 @@ class Section {
   final int endLine;
   final bool isSimple;
 
+  /// What kind of code this section touches, if tree-sitter could work it
+  /// out -- 'function' | 'class' | 'variable' | null (not determined,
+  /// e.g. an unsupported language or a parse failure). A best-effort
+  /// label, not a guarantee.
+  final String? codeKind;
+
+  /// Ids of other sections in this same PR that plausibly relate to this
+  /// one -- e.g. a changed function and a call site that uses it, both
+  /// touched by the same PR. A suggestion to help pick a sensible review
+  /// order, not a guarantee.
+  final Set<String> relatedSectionIds;
+
   /// Null means this reviewer hasn't made a decision on this section yet.
   ReviewStatus? status;
 
@@ -72,6 +84,8 @@ class Section {
     required this.startLine,
     required this.endLine,
     required this.isSimple,
+    this.codeKind,
+    Set<String>? relatedSectionIds,
     this.status,
-  });
+  }) : relatedSectionIds = relatedSectionIds ?? {};
 }

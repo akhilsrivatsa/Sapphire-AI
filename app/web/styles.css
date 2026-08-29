@@ -459,6 +459,46 @@ html, body {
   letter-spacing: 0.04em;
 }
 
+/* What kind of code tree-sitter thinks this section touches (function,
+   class, variable) -- a best-effort label, sits left of the quick-approve
+   badge so the two never overlap. */
+.kind-badge {
+  position: absolute;
+  top: 12px;
+  right: 70px;
+  font-size: 10px;
+  color: var(--accent);
+  background: var(--accent-dim);
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.related-links {
+  font-size: 11.5px;
+  color: var(--text-faint);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.related-chip {
+  color: var(--accent);
+  background: var(--accent-dim);
+  padding: 2px 8px;
+  border-radius: 999px;
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.related-chip:hover {
+  text-decoration: underline;
+}
+
 pre.diff {
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 12.5px;
