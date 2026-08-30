@@ -224,15 +224,17 @@ npx --yes vercel@59.10.0 link --yes --project diffstate
 Build and deploy production:
 
 ```sh
-./scripts/prepare-vercel-output.sh
-npx --yes vercel@59.10.0 deploy --prebuilt --prod
+./scripts/deploy-vercel-production.sh
 ```
 
-The first command runs `dart pub get` and `webdev build --release`, then writes
-only `index.html`, `main.dart.js`, and `styles.css` to `.vercel/output/static`.
-The second command uploads that exact tested artifact. `.vercel/` is local
-project state and must never be committed. Use `vercel inspect URL` after a
-deployment and verify the production URL against a real public PR.
+The script runs `dart pub get` and `webdev build --release`, then writes the
+HTML, JavaScript, CSS, and favicon to `.vercel/output/static`. It copies that
+artifact and the local project linkage into a temporary metadata-free directory
+before invoking Vercel. This is required because the private GitHub repository
+is collaborator-owned and Vercel Hobby otherwise blocks the release as private
+repository collaboration based on Git commit metadata. `.vercel/` remains
+local project state and must never be committed. Use `vercel inspect URL` after
+a deployment and verify the production URL against a real private and public PR.
 
 Supabase Auth URL Configuration must use `https://diffstate.vercel.app` as the
 Site URL and allow `https://diffstate.vercel.app/**`. Local development should

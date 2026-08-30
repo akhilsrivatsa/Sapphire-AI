@@ -45,6 +45,7 @@ app-facing profile record.
 - `dart pub global run webdev build --release`
 - Desktop and 390 px browser QA of the sign-in screen
 - Live GitHub OAuth callback in an authenticated browser
+- Clean callback URI tests for the root and a specific PR route
 - Live private queue verification against `akhilsrivatsa/diffstate`, returning
   the actual open PR #1 through the deployed GitHub App function
 - Supabase security advisors: no table/RLS findings; the project reports only

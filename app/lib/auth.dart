@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:supabase/supabase.dart';
 import 'package:web/web.dart' as web;
 
+import 'auth_redirect.dart';
 import 'supabase_client.dart';
 
 const _sessionStorageKey = 'diffstate.session';
@@ -52,14 +53,7 @@ Future<void> restoreSession() async {
 /// scopes — this only proves who someone is, it does not grant any
 /// access to their repos.
 Future<void> signInWithGitHub() async {
-  final redirectUri = Uri.base.replace(
-    queryParameters: Map<String, String>.from(Uri.base.queryParameters)
-      ..remove('code')
-      ..remove('error')
-      ..remove('error_code')
-      ..remove('error_description'),
-    fragment: '',
-  );
+  final redirectUri = sanitizedAuthRedirectUri(Uri.base);
   final response = await supabase.auth.getOAuthSignInUrl(
     provider: OAuthProvider.github,
     redirectTo: redirectUri.toString(),
