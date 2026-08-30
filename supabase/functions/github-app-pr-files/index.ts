@@ -1,4 +1,4 @@
-// Fetches a PR's changed files using DiffState's GitHub App installation,
+// Fetches a PR's changed files using SapphireAI's GitHub App installation,
 // for repos the App has been installed on (this is what makes private
 // repos work — public repos don't need this at all, they're still
 // fetched directly and unauthenticated from the browser, see
@@ -9,7 +9,7 @@
 // file data comes back.
 //
 // Relies on Supabase's own "Verify JWT" setting (on by default for new
-// functions) to reject anyone who isn't signed in to DiffState before
+// functions) to reject anyone who isn't signed in to SapphireAI before
 // this code even runs — no need to re-check that here.
 
 import { create, getNumericDate } from 'https://deno.land/x/djwt@v3.0.2/mod.ts';

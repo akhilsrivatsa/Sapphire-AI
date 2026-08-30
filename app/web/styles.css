@@ -14,9 +14,9 @@
   --faint: #929b95;
   --line: #dce1dc;
   --line-strong: #c7cec8;
-  --signal: #0aa779;
-  --signal-dark: #087257;
-  --signal-soft: #e6f7f1;
+  --signal: #147dde;
+  --signal-dark: #0e5ea8;
+  --signal-soft: #e8f2fd;
   --agent: #087d82;
   --agent-soft: #e5f5f5;
   --human: #6846c7;
@@ -149,35 +149,31 @@ summary:focus-visible {
 }
 
 .brand-mark {
-  position: relative;
-  display: inline-block;
-  width: 24px;
-  height: 24px;
-  flex: 0 0 24px;
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  border-radius: 5px;
-  background: var(--signal);
+  display: block;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  filter: drop-shadow(0 4px 10px rgba(20, 125, 222, 0.2));
 }
 
-.brand-mark::before,
-.brand-mark::after {
-  position: absolute;
-  background: #07110d;
-  content: '';
+.sapphire-mark-top {
+  fill: #2296f3;
 }
 
-.brand-mark::before {
-  top: 5px;
-  bottom: 5px;
-  left: 11px;
-  width: 2px;
+.sapphire-mark-left {
+  fill: #1267ba;
 }
 
-.brand-mark::after {
-  top: 11px;
-  right: 5px;
-  left: 5px;
-  height: 2px;
+.sapphire-mark-right {
+  fill: #0b4e91;
+}
+
+.sapphire-mark-core {
+  fill: #67d7ff;
+}
+
+.sapphire-mark-facet {
+  fill: #9be7ff;
 }
 
 .brand-lockup {
@@ -1564,6 +1560,31 @@ pre.diff div {
 .centered-screen a.button-link:hover {
   border-color: var(--signal-dark);
   background: var(--signal-dark);
+}
+
+.sign-in-card button:disabled {
+  border-color: #7d8790;
+  background: #7d8790;
+  cursor: wait;
+}
+
+.auth-error,
+.account-warning {
+  margin: 9px 0 0;
+  color: var(--danger);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.auth-error:empty {
+  display: none;
+}
+
+.account-warning {
+  padding: 8px 10px;
+  border-left: 2px solid var(--warning);
+  background: var(--warning-soft);
+  color: #6e430b;
 }
 
 .auth-permission-note {

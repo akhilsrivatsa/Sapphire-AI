@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "DiffState",
+  "name": "SapphireAI",
   "version": "0.1.0",
-  "description": "Adds a launcher button to GitHub pull requests that opens them in DiffState for structured review.",
+  "description": "Adds a launcher button to GitHub pull requests that opens them in SapphireAI for agent-aware review.",
   "content_scripts": [
     {
       "matches": ["https://github.com/*/*/pull/*"],

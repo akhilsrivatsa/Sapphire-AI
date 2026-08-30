@@ -1,4 +1,5 @@
 import 'package:supabase/supabase.dart';
+
 import 'auth_storage.dart';
 
 // These are the project's public URL and "publishable" key — meant to be

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:js_interop';
 
 import 'package:web/web.dart' as web;
@@ -9,6 +10,7 @@ import 'agent_context.dart';
 import 'agent_context_manifest.dart';
 import 'agent_context_supabase.dart';
 import 'auth.dart';
+import 'brand.dart';
 import 'demo_review.dart';
 import 'diff.dart';
 import 'models.dart';
@@ -16,6 +18,7 @@ import 'persistence.dart';
 import 'reviewer_identity.dart';
 import 'supabase_client.dart';
 import 'tree_sitter/pr_analysis.dart';
+import 'user_profile.dart';
 
 /// Sets an element's HTML content. A plain Dart String can't be assigned to
 /// `innerHTML` directly — the browser API requires the JS interop wrapper,
@@ -104,6 +107,13 @@ class ReviewPage {
         _renderSignInPrompt();
         return;
       }
+
+      try {
+        await syncCurrentUserProfile();
+      } catch (error) {
+        _accountError = 'Account profile sync is temporarily unavailable.';
+        web.console.warn('SapphireAI profile sync failed: $error'.toJS);
+      }
     }
 
     _renderCentered(
@@ -133,9 +143,9 @@ class ReviewPage {
       _renderCentered(
         '<div class="sign-in-card">'
         '<p>This repo is either private or doesn\'t exist. If it\'s private, '
-        'install DiffState\'s GitHub App on it to review it here.</p>'
+        'install SapphireAI\'s GitHub App on it to review it here.</p>'
         '<a class="button-link" href="${e.installUrl}" target="_blank" rel="noopener">'
-        'Install DiffState on GitHub</a>'
+        'Install SapphireAI on GitHub</a>'
         '</div>',
       );
       return;
@@ -300,8 +310,8 @@ class ReviewPage {
       outputElement,
       '<div class="centered-screen auth-screen">'
       '<div class="auth-brand">'
-      '<span class="brand-mark" aria-hidden="true"></span>'
-      '<span class="brand-lockup"><strong>DiffState</strong><small>Review workspace</small></span>'
+      '$sapphireMarkHtml'
+      '$sapphireBrandLockupHtml'
       '</div>'
       '<div class="sign-in-card">'
       '<span class="auth-kicker"><i></i>Pull request review</span>'
@@ -313,6 +323,7 @@ class ReviewPage {
       '<code>PR #$prNumber</code>'
       '</div>'
       '$action'
+      '<p id="auth-error" class="auth-error" role="alert"></p>'
       '$permissionNote'
       '$switchNote'
       '</div>'
@@ -323,9 +334,23 @@ class ReviewPage {
     button.addEventListener(
       'click',
       ((web.Event _) {
-        signInWithGitHub();
+        unawaited(_startGitHubSignIn(button as web.HTMLButtonElement));
       }).toJS,
     );
+  }
+
+  Future<void> _startGitHubSignIn(web.HTMLButtonElement button) async {
+    button.disabled = true;
+    button.textContent = 'Connecting to GitHub...';
+    try {
+      await signInWithGitHub();
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = 'Continue with GitHub';
+      outputElement.querySelector('#auth-error')?.textContent =
+          'Could not start GitHub sign-in. Please try again.';
+      web.console.error('SapphireAI sign-in failed: $error'.toJS);
+    }
   }
 
   /// Rebuilds the entire page from the current in-memory section state.
@@ -370,10 +395,8 @@ class ReviewPage {
         ? ''
         : '<span class="preview-mode-badge">Preview</span>';
     buffer.writeln('<div class="sidebar-brand">');
-    buffer.writeln('<span class="brand-mark" aria-hidden="true"></span>');
-    buffer.writeln(
-      '<span class="brand-lockup"><strong>DiffState</strong><small>Review workspace</small></span>',
-    );
+    buffer.writeln(sapphireMarkHtml);
+    buffer.writeln(sapphireBrandLockupHtml);
     buffer.writeln(previewBadge);
     buffer.writeln('</div>');
     buffer.writeln('<div class="sidebar-pr">');
@@ -1065,7 +1088,7 @@ class ReviewPage {
     button?.disabled = true;
 
     try {
-      await signOutOfDiffState();
+      await signOutOfSapphireAI();
       _sections = [];
       _diffTextBySectionId.clear();
       _agentContextBySectionId.clear();

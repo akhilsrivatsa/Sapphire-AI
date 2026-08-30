@@ -51,13 +51,17 @@ Future<Map<String, String>> upsertSections({
       )
       .select();
 
-  return {for (final row in rows) row['stable_id'] as String: row['id'] as String};
+  return {
+    for (final row in rows) row['stable_id'] as String: row['id'] as String,
+  };
 }
 
 /// Loads whatever review decisions the signed-in reviewer has already
 /// made for the given section ids. Sections with no decision yet just
 /// don't appear in the returned map.
-Future<Map<String, ReviewStatus>> loadReviewStates({required List<String> sectionIds}) async {
+Future<Map<String, ReviewStatus>> loadReviewStates({
+  required List<String> sectionIds,
+}) async {
   if (sectionIds.isEmpty) return {};
 
   final reviewerId = supabase.auth.currentUser!.id;
@@ -68,12 +72,18 @@ Future<Map<String, ReviewStatus>> loadReviewStates({required List<String> sectio
       .inFilter('section_id', sectionIds);
 
   return {
-    for (final row in rows) row['section_id'] as String: ReviewStatusDb.fromDb(row['status'] as String),
+    for (final row in rows)
+      row['section_id'] as String: ReviewStatusDb.fromDb(
+        row['status'] as String,
+      ),
   };
 }
 
 /// Saves the signed-in reviewer's decision for one section.
-Future<void> saveSectionStatus({required String sectionId, required ReviewStatus status}) async {
+Future<void> saveSectionStatus({
+  required String sectionId,
+  required ReviewStatus status,
+}) async {
   final reviewerId = supabase.auth.currentUser!.id;
   await supabase.from('review_states').upsert({
     'section_id': sectionId,

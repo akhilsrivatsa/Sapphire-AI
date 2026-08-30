@@ -9,7 +9,12 @@ class CodeDefinition {
   final int startLine;
   final int endLine;
 
-  CodeDefinition({required this.name, required this.kind, required this.startLine, required this.endLine});
+  CodeDefinition({
+    required this.name,
+    required this.kind,
+    required this.startLine,
+    required this.endLine,
+  });
 }
 
 /// Node-type substrings that indicate what kind of thing a node
@@ -38,7 +43,14 @@ List<CodeDefinition> findDefinitions(SyntaxNode root) {
     if (kind == null) continue;
     final name = _nameOf(node);
     if (name == null) continue;
-    definitions.add(CodeDefinition(name: name, kind: kind, startLine: node.startLine, endLine: node.endLine));
+    definitions.add(
+      CodeDefinition(
+        name: name,
+        kind: kind,
+        startLine: node.startLine,
+        endLine: node.endLine,
+      ),
+    );
   }
   return definitions;
 }
@@ -64,11 +76,15 @@ String? _nameOf(SyntaxNode node) {
 /// used to classify a diff section by what it's inside. Prefers the
 /// smallest enclosing range, so a variable inside a function reports as
 /// the variable, not the whole surrounding function.
-CodeDefinition? enclosingDefinition(List<CodeDefinition> definitions, int line) {
+CodeDefinition? enclosingDefinition(
+  List<CodeDefinition> definitions,
+  int line,
+) {
   CodeDefinition? best;
   for (final def in definitions) {
     if (line < def.startLine || line > def.endLine) continue;
-    if (best == null || (def.endLine - def.startLine) < (best.endLine - best.startLine)) {
+    if (best == null ||
+        (def.endLine - def.startLine) < (best.endLine - best.startLine)) {
       best = def;
     }
   }

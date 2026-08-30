@@ -64,7 +64,9 @@ Future<Map<String, SectionCodeContext>> analyzeChangedFiles(
       final enclosing = enclosingDefinition(definitions, midLine);
       results[chunk.stableId] = SectionCodeContext(kind: enclosing?.kind);
       if (enclosing != null) {
-        stableIdsByDefinedName.putIfAbsent(enclosing.name, () => {}).add(chunk.stableId);
+        stableIdsByDefinedName
+            .putIfAbsent(enclosing.name, () => {})
+            .add(chunk.stableId);
       }
     }
   }
@@ -79,8 +81,14 @@ Future<Map<String, SectionCodeContext>> analyzeChangedFiles(
       if (definingStableIds.contains(otherStableId)) continue;
       if (!plausiblyReferences(otherEntry.value, name)) continue;
       for (final definingStableId in definingStableIds) {
-        results.putIfAbsent(definingStableId, () => SectionCodeContext()).relatedStableIds.add(otherStableId);
-        results.putIfAbsent(otherStableId, () => SectionCodeContext()).relatedStableIds.add(definingStableId);
+        results
+            .putIfAbsent(definingStableId, () => SectionCodeContext())
+            .relatedStableIds
+            .add(otherStableId);
+        results
+            .putIfAbsent(otherStableId, () => SectionCodeContext())
+            .relatedStableIds
+            .add(definingStableId);
       }
     }
   }

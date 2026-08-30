@@ -1,4 +1,5 @@
 import 'dart:js_interop';
+
 import 'syntax_node.dart';
 import 'tree_sitter_interop.dart';
 
