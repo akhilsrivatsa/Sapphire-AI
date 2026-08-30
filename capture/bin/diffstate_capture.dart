@@ -2,24 +2,35 @@ import 'dart:io';
 
 import 'package:diffstate_capture/manifest_builder.dart';
 import 'package:diffstate_capture/session_transcript.dart';
+import 'package:diffstate_capture/supabase_writer.dart';
 import 'package:path/path.dart' as p;
 
-/// Reads a Claude Code session transcript and writes
-/// `.diffstate/agent-context.json` for whatever files changed against a
-/// base branch -- see this package's README for the full explanation.
+const _supabaseUrl = 'https://vtndflbwyjhpxdmuxzlb.supabase.co';
+
+/// Reads a Claude Code session transcript and captures agent context for
+/// whatever files changed against a base branch -- see this package's
+/// README for the full explanation.
 ///
 /// Usage:
 ///   dart run bin/diffstate_capture.dart [options]
 ///
 /// Options:
-///   --repo <path>     Repo root to capture for (default: current directory)
-///   --base <ref>      Base branch/ref to diff against (default: master)
-///   --session <path>  Session transcript to read (default: the most
-///                      recently modified one for this repo's Claude Code
-///                      project directory)
-///   --out <path>      Where to write the manifest (default:
-///                      <repo>/.diffstate/agent-context.json)
-void main(List<String> arguments) {
+///   --repo <path>          Repo root to capture for (default: current directory)
+///   --base <ref>           Base branch/ref to diff against (default: master)
+///   --session <path>       Session transcript to read (default: the most
+///                          recently modified one for this repo's Claude
+///                          Code project directory)
+///   --github-owner <name>  Repo owner on GitHub, needed to write to Supabase
+///   --github-repo <name>   Repo name on GitHub, needed to write to Supabase
+///   --pr <number>          PR number, needed to write to Supabase
+///
+/// Writes to Supabase (`ai_contexts` and its child tables) when
+/// SUPABASE_SERVICE_ROLE_KEY is set in the environment and
+/// --github-owner/--github-repo/--pr are all given -- this is the real
+/// path, with real access control. Otherwise falls back to writing
+/// `.diffstate/agent-context.json` (or wherever --out points), which has
+/// no access control at all: only useful for quick local testing.
+void main(List<String> arguments) async {
   final options = _parseArgs(arguments);
   final repoRoot = p.normalize(p.absolute(options['repo'] ?? Directory.current.path));
   final base = options['base'] ?? 'master';
@@ -43,19 +54,38 @@ void main(List<String> arguments) {
   );
 
   final result = buildManifest(session: session, repoRoot: repoRoot, changedFilePaths: changedFiles);
-  final sectionCount = (result.manifestJson['sections'] as List).length;
+  final sections = result.manifestJson['sections'] as List;
 
-  if (sectionCount == 0) {
+  if (sections.isEmpty) {
     stdout.writeln('None of the changed files in this diff were touched by this session -- nothing to write.');
     return;
   }
 
-  final outPath = options['out'] ?? p.join(repoRoot, '.diffstate', 'agent-context.json');
-  File(outPath)
-    ..parent.createSync(recursive: true)
-    ..writeAsStringSync('${encodeManifest(result.manifestJson)}\n');
+  final serviceRoleKey = Platform.environment['SUPABASE_SERVICE_ROLE_KEY'];
+  final githubOwner = options['github-owner'];
+  final githubRepo = options['github-repo'];
+  final prNumber = int.tryParse(options['pr'] ?? '');
 
-  stdout.writeln('Wrote $sectionCount section(s) to $outPath');
+  if (serviceRoleKey != null && githubOwner != null && githubRepo != null && prNumber != null) {
+    final writer = SupabaseWriter(supabaseUrl: _supabaseUrl, serviceRoleKey: serviceRoleKey);
+    final pullRequestId = await writer.upsertPullRequest(owner: githubOwner, repo: githubRepo, number: prNumber);
+    for (final section in sections.cast<Map<String, dynamic>>()) {
+      await writer.writeSection(pullRequestId: pullRequestId, section: section);
+    }
+    stdout.writeln('Wrote ${sections.length} section(s) to Supabase for $githubOwner/$githubRepo#$prNumber.');
+  } else {
+    stdout.writeln(
+      'SUPABASE_SERVICE_ROLE_KEY and/or --github-owner/--github-repo/--pr not given -- '
+      'falling back to the git sidecar file. This has no access control: only use it for local testing, '
+      'never commit real captured content this way.',
+    );
+    final outPath = options['out'] ?? p.join(repoRoot, '.diffstate', 'agent-context.json');
+    File(outPath)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('${encodeManifest(result.manifestJson)}\n');
+    stdout.writeln('Wrote ${sections.length} section(s) to $outPath');
+  }
+
   for (final skipped in result.skippedFiles) {
     stdout.writeln('  skipped: $skipped');
   }
