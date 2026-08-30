@@ -11,14 +11,14 @@ Snapshot of the backend side, kept up to date as it changes. Pairs with `fronten
 
 ## Database schema
 
-Three tables (`supabase/migrations/0001_init.sql`, `0002_fix_upsert_rls.sql`):
+Six tables (`supabase/migrations/0001_init.sql`, `0002_fix_upsert_rls.sql`, `0003_ai_contexts.sql`):
 
 - **`pull_requests`** — one row per PR DiffState has ever loaded. `owner`, `repo`, `number`, `title`, `url`. Unique on `(owner, repo, number)`.
 - **`sections`** — one row per reviewable chunk of a diff. `pull_request_id` (FK), `file_path`, `stable_id` (hash of file path + normalized chunk text — an edited chunk gets a *new* stable_id, so it's treated as unreviewed rather than silently keeping a stale decision), `start_line`, `end_line`, `is_simple`. Unique on `(pull_request_id, stable_id)`.
 - **`review_states`** — one row per (section, reviewer) decision. `section_id` (FK), `reviewer_id` (FK to `auth.users`), `status` (`lgtm` | `needs_changes` | `deferred`), `updated_at`. Unique on `(section_id, reviewer_id)`.
-- **`ai_contexts`** — does not exist yet. Phase 11A (agent-context review UI, see `docs/changes/0010-agent-context-ui.md`) currently transports its data via a versioned `.diffstate/agent-context.json` file committed in the reviewed repo itself, not through Supabase at all — so no migration was needed to ship that. A real `ai_contexts` table is only needed once there's durable server-side storage/ingestion, which hasn't been designed yet.
+- **`ai_contexts`** / **`ai_context_activities`** / **`ai_context_evidence`** — real storage for captured agent context, added 2026-08-29 to replace the git-committed `.diffstate/agent-context.json` sidecar phase 11A/11B used to prove the concept out (see "Phase 11" below for why that file has no access control and shouldn't be the permanent transport). Mirrors the exact shape `app/lib/agent_context.dart` already defines. Matched to a diff section by `(pull_request_id, file_path, start_line)` — the same file-path-plus-optional-start-line scheme the sidecar manifest already uses — rather than `section_id`, since a capture tool may run before anyone has opened that PR in DiffState and created any `sections` rows for it. **Created, not yet read or written by any code** — see "Phase 11" below.
 
-**Row-level security**: `pull_requests` and `sections` are readable/writable (insert + update, not delete) by anyone signed in — they just describe PR/diff structure, not anyone's opinion. `review_states` is where privacy actually matters: a reviewer can only ever read or write their *own* rows (`auth.uid() = reviewer_id`) — deliberate (multi-reviewer visibility was decided against for now).
+**Row-level security**: `pull_requests`, `sections`, and `ai_contexts`/`ai_context_activities`/`ai_context_evidence` are readable/writable (insert + update, not delete) by anyone signed in — they describe PR/diff/agent-context structure, not anyone's private opinion. `review_states` is where privacy actually matters: a reviewer can only ever read or write their *own* rows (`auth.uid() = reviewer_id`) — deliberate (multi-reviewer visibility was decided against for now). Agent context follows the `sections` pattern, not `review_states`', because it describes how the PR was built — a shared, PR-level fact every reviewer should see the same version of — not a personal opinion.
 
 No table stores diff or file content — only metadata (hashes, line numbers, status). Actual code is always fetched live from GitHub, never persisted.
 
@@ -90,11 +90,18 @@ For public repos, straight from the browser, unauthenticated:
 
 ## Phase 11 (AI context capture) — current split
 
-The frontend contract and UI (phase 11A, PR #10) are done — see `docs/changes/0010-agent-context-ui.md` and `frontend.md`'s "Agent context contract". A capture tool (phase 11B, `capture/`, see `docs/changes/0011-agent-context-capture-cli.md`) now produces real `.diffstate/agent-context.json` manifests from a real Claude Code session transcript — provenance and disagreement are computed from a real diff against the file's current content, not guessed. Both phases deliberately need **no backend work** to run: the sidecar file committed alongside the code is the whole transport. What's still genuinely open, backend-side, if this goes further:
-- A real `ai_contexts` table + migration (schema not designed) — only needed once there's a reason for durable server-side storage beyond the sidecar file.
+The frontend contract and UI (phase 11A, PR #10) are done — see `docs/changes/0010-agent-context-ui.md` and `frontend.md`'s "Agent context contract". A capture tool (phase 11B, `capture/`, see `docs/changes/0011-agent-context-capture-cli.md`) produces real `.diffstate/agent-context.json` manifests from a real Claude Code session transcript. Both phases deliberately needed no backend work to prove the concept — the git-committed sidecar file was the whole transport.
+
+**That sidecar file is not where this should live long-term, and the schema now exists to move off it** (`ai_contexts` / `ai_context_activities` / `ai_context_evidence`, `supabase/migrations/0003_ai_contexts.sql`, applied 2026-08-29). The problem it fixes: a file committed to the repo has *no access control at all* — anyone who can read the repo's history can read every captured prompt and reasoning summary, forever, the same way anyone could read `review_states` if that lived in a committed file instead of a reviewer-scoped table. This stopped being theoretical the first time a real captured prompt (not a fixture) got pushed as part of testing phase 11B.
+
+**Not wired up yet — this is the actual next step, and it's a cross-team contract change**, not something either side should do unilaterally (per `DESIGN.md`'s module-boundary rule): `capture/` still writes only the git sidecar file, and the frontend still only reads it. Two changes are needed, ideally landed together or in quick succession:
+1. `capture/` writes to `ai_contexts` (a signed-in insert, same trust model as everything else in this table) instead of — or in addition to, during a transition — the sidecar file.
+2. The frontend reads from `ai_contexts` instead of `.diffstate/agent-context.json`. `app/lib/agent_context_manifest.dart` stays the parsing/matching *logic*; only where it reads from changes.
+
+Also still open, either way:
 - Some way for a *modified* private-repo file's manifest to be validated with trusted content (same underlying gap as `github-app-pr-files` above).
-- `capture/` only supports Claude Code right now, and only within one repo checkout at a time — no server-side ingestion, no other agents. The parser/builder split in that package exists specifically so a second agent could be added without a rework, but nothing else is wired up yet.
-- "Code the human never actually looked at" isn't in the manifest schema at all yet — a cross-team schema question (`app/lib/agent_context.dart`), not a backend gap.
+- `capture/` only supports Claude Code right now. The parser/builder split in that package exists so a second agent could be added without a rework, but nothing else is wired up.
+- "Code the human never actually looked at" isn't in the schema (either the git manifest's or the new tables') yet — a cross-team schema question, not just a backend gap.
 
 ## Not done yet, no frontend dependency on it either
 
