@@ -34,6 +34,7 @@ void main() {
       owner: repository.owner,
       repo: repository.repo,
       outputElement: outputElement,
+      previewMode: params['preview'] == '1',
     ).load();
     return;
   }
