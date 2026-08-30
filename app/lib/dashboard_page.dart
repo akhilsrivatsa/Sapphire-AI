@@ -233,22 +233,23 @@ class DashboardPage {
           );
     final buffer = StringBuffer();
     buffer.writeln('<div class="dashboard-shell">');
-    _writeDashboardHeader(buffer, identity);
+    _writeDashboardRail(buffer, identity);
+    buffer.writeln('<main class="dashboard-main">');
+    _writeDashboardTopbar(buffer);
+    buffer.writeln('<div class="dashboard-workspace">');
 
-    buffer.writeln('<div class="dashboard-heading">');
+    buffer.writeln('<section class="dashboard-heading">');
+    buffer.writeln('<div>');
     buffer.writeln(
       '<span class="review-eyebrow">Pull request dashboard</span>',
     );
     buffer.writeln('<h1>Review queue</h1>');
-    buffer.writeln('<div class="dashboard-repo-line">');
     buffer.writeln(
-      '<p class="dashboard-repo">${_escapeHtml('$owner/$repo')}</p>',
-    );
-    buffer.writeln(
-      '<span class="dashboard-source"><i></i>Live GitHub · ${_feedSource.label}</span>',
+      '<p class="dashboard-heading-copy">${_escapeHtml('$owner/$repo')} &middot; ${_pullRequests.length} open changes</p>',
     );
     buffer.writeln('</div>');
-    buffer.writeln('</div>');
+    buffer.writeln(_repositoryPickerHtml());
+    buffer.writeln('</section>');
 
     if (_profileWarning != null) {
       buffer.writeln(
@@ -256,8 +257,24 @@ class DashboardPage {
       );
     }
 
-    buffer.writeln(_repositoryPickerHtml());
+    final contributors = _pullRequests.map((pr) => pr.authorLogin).toSet();
+    final reviewRequests = _pullRequests.fold<int>(
+      0,
+      (total, pr) => total + pr.requestedReviewerLogins.length,
+    );
+    final latestActivity = _pullRequests.isEmpty
+        ? 'No activity'
+        : _timeAgo(_pullRequests.first.updatedAt);
+    buffer.writeln(
+      '<section class="dashboard-metrics" aria-label="Queue overview">'
+      '${_metricHtml('Open changes', '${_pullRequests.length}', 'In this repository')}'
+      '${_metricHtml('Contributors', '${contributors.length}', 'With active work')}'
+      '${_metricHtml('Review requests', '$reviewRequests', 'Across open changes')}'
+      '${_metricHtml('Latest activity', latestActivity, 'GitHub synchronized')}'
+      '</section>',
+    );
 
+    buffer.writeln('<div class="dashboard-queue-toolbar">');
     if (!previewMode) {
       buffer.writeln('<div class="dashboard-filters">');
       for (final filter in _PrFilter.values) {
@@ -267,9 +284,27 @@ class DashboardPage {
         );
       }
       buffer.writeln('</div>');
+    } else {
+      buffer.writeln(
+        '<span class="dashboard-preview-note">Preview mode uses the live public queue</span>',
+      );
     }
+    buffer.writeln(
+      '<span class="dashboard-sort">Sorted by recent activity</span>',
+    );
+    buffer.writeln('</div>');
 
     final visible = _visiblePullRequests;
+    buffer.writeln('<section class="dashboard-queue">');
+    buffer.writeln('<div class="dashboard-queue-heading">');
+    buffer.writeln(
+      '<div><span class="dashboard-section-kicker">Active work</span>',
+    );
+    buffer.writeln('<h2>Pull requests</h2></div>');
+    buffer.writeln(
+      '<span class="dashboard-queue-count">${visible.length} open</span>',
+    );
+    buffer.writeln('</div>');
     if (visible.isEmpty) {
       buffer.writeln(
         '<p class="dashboard-empty">${_escapeHtml(_emptyTextFor(_filter))}</p>',
@@ -284,18 +319,42 @@ class DashboardPage {
           prNumber: pr.number,
           previewMode: previewMode,
         );
+        final reviewerCount = pr.requestedReviewerLogins.length;
+        final reviewState = reviewerCount == 0
+            ? 'Awaiting reviewer'
+            : 'Review requested';
+        final reviewStateClass = reviewerCount == 0
+            ? 'pr-status-unassigned'
+            : 'pr-status-requested';
         buffer.writeln(
           '<a class="pr-list-item" href="${_escapeHtml(target.toString())}">'
+          '<span class="pr-list-glyph" aria-hidden="true"><i></i></span>'
+          '<span class="pr-list-body">'
+          '<span class="pr-list-title-row">'
           '<span class="pr-list-number">#${pr.number}</span>'
           '<span class="pr-list-title">${_escapeHtml(pr.title)}</span>'
-          '<span class="pr-list-updated">${_timeAgo(pr.updatedAt)}</span>'
+          '</span>'
+          '<span class="pr-list-meta">'
+          '<span class="pr-author-avatar">${_escapeHtml(_avatarInitial(pr.authorLogin))}</span>'
+          '<span>${_escapeHtml(pr.authorLogin)}</span>'
+          '<i></i>'
+          '<span>${_reviewerLabel(reviewerCount)}</span>'
+          '<i></i>'
+          '<span>Updated ${_timeAgo(pr.updatedAt)}</span>'
+          '</span>'
+          '</span>'
+          '<span class="pr-list-trailing">'
+          '<span class="pr-list-status $reviewStateClass">$reviewState</span>'
+          '<span class="pr-list-open" aria-hidden="true">&rarr;</span>'
+          '</span>'
           '</a>',
         );
       }
       buffer.writeln('</div>');
     }
 
-    buffer.writeln('</div>');
+    buffer.writeln('</section>');
+    buffer.writeln('</div></main></div>');
     _setHtml(outputElement, buffer.toString());
     _attachFilterListeners();
     _attachRepositoryPicker();
@@ -311,21 +370,22 @@ class DashboardPage {
             email: user.email,
           );
     final buffer = StringBuffer('<div class="dashboard-shell">');
-    _writeDashboardHeader(buffer, identity);
-    buffer.writeln('<div class="dashboard-heading">');
+    _writeDashboardRail(buffer, identity);
+    buffer.writeln('<main class="dashboard-main">');
+    _writeDashboardTopbar(buffer, feedPending: true);
+    buffer.writeln('<div class="dashboard-workspace">');
+    buffer.writeln('<section class="dashboard-heading">');
+    buffer.writeln('<div>');
     buffer.writeln(
       '<span class="review-eyebrow">Pull request dashboard</span>',
     );
     buffer.writeln('<h1>Review queue</h1>');
-    buffer.writeln('<div class="dashboard-repo-line">');
     buffer.writeln(
-      '<p class="dashboard-repo">${_escapeHtml('$owner/$repo')}</p>',
+      '<p class="dashboard-heading-copy">Connect this repository to bring its private review queue into SapphireAI.</p>',
     );
-    buffer.writeln(
-      '<span class="dashboard-source dashboard-source-pending">Private feed pending</span>',
-    );
-    buffer.writeln('</div></div>');
+    buffer.writeln('</div>');
     buffer.writeln(_repositoryPickerHtml());
+    buffer.writeln('</section>');
     final heading = installUrl == null
         ? 'Repository queue is not connected'
         : 'Install SapphireAI for this repository';
@@ -343,17 +403,36 @@ class DashboardPage {
       '$action'
       '</section>',
     );
-    buffer.writeln('</div>');
+    buffer.writeln('</div></main></div>');
     _setHtml(outputElement, buffer.toString());
     _attachRepositoryPicker();
     _attachSignOutListener();
   }
 
-  void _writeDashboardHeader(StringBuffer buffer, ReviewerIdentity? identity) {
-    buffer.writeln('<div class="dashboard-header">');
+  void _writeDashboardRail(StringBuffer buffer, ReviewerIdentity? identity) {
+    buffer.writeln('<aside class="dashboard-rail">');
     buffer.writeln('<div class="dashboard-brand">');
     buffer.writeln(sapphireMarkHtml);
     buffer.writeln(sapphireBrandLockupHtml);
+    buffer.writeln('</div>');
+    buffer.writeln('<nav class="dashboard-rail-nav" aria-label="Workspace">');
+    buffer.writeln('<span class="dashboard-rail-label">Workspace</span>');
+    buffer.writeln(
+      '<a class="dashboard-rail-link dashboard-rail-link-active" href="${_escapeHtml(dashboardRoute(current: Uri.base, owner: owner, repo: repo, previewMode: previewMode).toString())}">'
+      '<span class="dashboard-rail-icon" aria-hidden="true"><i></i><i></i><i></i></span>'
+      '<span>Review queue</span>'
+      '<strong>${_pullRequests.length}</strong>'
+      '</a>',
+    );
+    buffer.writeln('</nav>');
+    buffer.writeln('<div class="dashboard-rail-repo">');
+    buffer.writeln('<span class="dashboard-rail-label">Repository</span>');
+    buffer.writeln(
+      '<strong>${_escapeHtml(repo)}</strong><small>${_escapeHtml(owner)}</small>',
+    );
+    buffer.writeln(
+      '<span class="dashboard-rail-live"><i></i>Live connection</span>',
+    );
     buffer.writeln('</div>');
     buffer.writeln('<div class="dashboard-account">');
     if (identity == null) {
@@ -366,8 +445,37 @@ class DashboardPage {
         '<button id="dashboard-sign-out" aria-label="Sign out ${_escapeHtml(identity.displayName)}">Sign out</button>',
       );
     }
-    buffer.writeln('</div></div>');
+    buffer.writeln('</div></aside>');
   }
+
+  void _writeDashboardTopbar(StringBuffer buffer, {bool feedPending = false}) {
+    final sourceLabel = feedPending ? 'Connection required' : _feedSource.label;
+    final sourceClass = feedPending ? ' dashboard-source-pending' : '';
+    buffer.writeln('<header class="dashboard-topbar">');
+    buffer.writeln(
+      '<div class="dashboard-breadcrumb"><span>Workspace</span><i></i><strong>Review queue</strong></div>',
+    );
+    buffer.writeln(
+      '<span class="dashboard-source$sourceClass"><i></i>Live GitHub <b>$sourceLabel</b></span>',
+    );
+    buffer.writeln('</header>');
+  }
+
+  String _metricHtml(String label, String value, String detail) =>
+      '<div class="dashboard-metric">'
+      '<span>$label</span><strong>${_escapeHtml(value)}</strong><small>$detail</small>'
+      '</div>';
+
+  String _avatarInitial(String login) {
+    final trimmed = login.trim();
+    return trimmed.isEmpty ? '?' : trimmed.substring(0, 1).toUpperCase();
+  }
+
+  String _reviewerLabel(int count) => switch (count) {
+    0 => 'No reviewers assigned',
+    1 => '1 reviewer requested',
+    _ => '$count reviewers requested',
+  };
 
   String _repositoryPickerHtml({bool compact = false}) {
     final compactClass = compact ? ' repository-picker-compact' : '';

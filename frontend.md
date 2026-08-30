@@ -59,6 +59,10 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
   layouts, decorative cards, and oversized typography inside work surfaces.
 - Preserve the graphite navigation rail, neutral canvas, restrained borders,
   and established provenance colors.
+- Treat the dashboard as a review workbench: use the persistent workspace rail,
+  sticky command header, live queue metrics, and metadata-rich PR rows. Every
+  metric and status must be derived from the pull request feed; never invent
+  urgency, readiness, risk, or reviewer state for visual effect.
 - Use compact controls with stable dimensions so loading, filters, badges, and
   review-state changes do not shift the layout.
 - Use native controls with clear labels, keyboard focus, and meaningful empty
@@ -67,6 +71,8 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
   repeated PR or review items where a boundary is useful.
 - At 390 px, page-level horizontal overflow is not allowed. Code and dense
   control groups may use their own local scrolling regions.
+- Keep motion purposeful and brief, and disable nonessential animation when
+  the user requests reduced motion.
 - Show concise reasoning summaries and observable events. Never request, store,
   or display private hidden chain-of-thought.
 
