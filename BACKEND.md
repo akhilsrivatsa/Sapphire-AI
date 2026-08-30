@@ -88,20 +88,18 @@ For public repos, straight from the browser, unauthenticated:
 - `GET /repos/{owner}/{repo}/pulls` — every open PR, with author + requested reviewers (backs the dashboard)
 - Each changed file's `raw_url` (from the files response above) — full content, used by tree-sitter classification and (for public repos) agent-context manifest validation
 
-## Phase 11 (AI context capture) — current split
+## Phase 11 (AI context capture) — current state
 
-The frontend contract and UI (phase 11A, PR #10) are done — see `docs/changes/0010-agent-context-ui.md` and `frontend.md`'s "Agent context contract". A capture tool (phase 11B, `capture/`, see `docs/changes/0011-agent-context-capture-cli.md`) produces real `.diffstate/agent-context.json` manifests from a real Claude Code session transcript. Both phases deliberately needed no backend work to prove the concept — the git-committed sidecar file was the whole transport.
+All three sub-phases are done: frontend contract + UI (11A, PR #10, `docs/changes/0010-agent-context-ui.md`), a capture tool (11B, `capture/`, `docs/changes/0011-agent-context-capture-cli.md`), and real storage (11C, `docs/changes/0012-agent-context-supabase-storage.md`). `capture/` writes to `ai_contexts`/`ai_context_activities`/`ai_context_evidence` using the Supabase service role key; `app/lib/review_page.dart` reads from there for any real PR with persistence on, via `app/lib/agent_context_supabase.dart`.
 
-**That sidecar file is not where this should live long-term, and the schema now exists to move off it** (`ai_contexts` / `ai_context_activities` / `ai_context_evidence`, `supabase/migrations/0003_ai_contexts.sql`, applied 2026-08-29). The problem it fixes: a file committed to the repo has *no access control at all* — anyone who can read the repo's history can read every captured prompt and reasoning summary, forever, the same way anyone could read `review_states` if that lived in a committed file instead of a reviewer-scoped table. This stopped being theoretical the first time a real captured prompt (not a fixture) got pushed as part of testing phase 11B.
+The original git-committed `.diffstate/agent-context.json` sidecar — which had **no access control at all**, a real problem once a real captured prompt (not a fixture) got pushed as part of testing 11B — is now only a fallback, used solely by preview mode (`?preview=1`, which skips persistence by design and so has no `pull_request_id` to key a Supabase read off).
 
-**Not wired up yet — this is the actual next step, and it's a cross-team contract change**, not something either side should do unilaterally (per `DESIGN.md`'s module-boundary rule): `capture/` still writes only the git sidecar file, and the frontend still only reads it. Two changes are needed, ideally landed together or in quick succession:
-1. `capture/` writes to `ai_contexts` (a signed-in insert, same trust model as everything else in this table) instead of — or in addition to, during a transition — the sidecar file.
-2. The frontend reads from `ai_contexts` instead of `.diffstate/agent-context.json`. `app/lib/agent_context_manifest.dart` stays the parsing/matching *logic*; only where it reads from changes.
-
-Also still open, either way:
-- Some way for a *modified* private-repo file's manifest to be validated with trusted content (same underlying gap as `github-app-pr-files` above).
+Still open:
+- Some way for a *modified* private-repo file's manifest/content to be validated with trusted content (same underlying gap as `github-app-pr-files` above) — affects both this and tree-sitter classification for private repos.
 - `capture/` only supports Claude Code right now. The parser/builder split in that package exists so a second agent could be added without a rework, but nothing else is wired up.
-- "Code the human never actually looked at" isn't in the schema (either the git manifest's or the new tables') yet — a cross-team schema question, not just a backend gap.
+- "Code the human never actually looked at" isn't in the schema yet — a cross-team schema question, not just a backend gap.
+- The capture tool's write path isn't atomic (delete-then-insert across two HTTP calls) — fine for one person running it locally, not safe for concurrent runs (e.g. from CI) without more work.
+- Real access control was verified structurally (RLS is on, policies match the `sections` pattern) but not yet exercised end-to-end as an actual signed-in reviewer in a browser — worth doing before trusting it fully.
 
 ## Not done yet, no frontend dependency on it either
 
