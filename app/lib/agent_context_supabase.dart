@@ -45,7 +45,19 @@ Future<Map<String, AgentContext>> loadAgentContextFromSupabase(
   for (final row in contextRows) {
     final filePath = row['file_path'] as String;
     final startLine = row['start_line'] as int?;
-    final chunk = matchDiffChunk(filePath, startLine, chunksByFilePath);
+
+    // A captured row that can't be matched to exactly one diff chunk
+    // (most commonly: the file now has more than one separate diff
+    // section, and this row has no start_line to disambiguate -- a
+    // known capture-tool limitation, see capture/README.md) shouldn't
+    // take down every other section's agent context with it. Skip just
+    // this one row.
+    final DiffChunk chunk;
+    try {
+      chunk = matchDiffChunk(filePath, startLine, chunksByFilePath);
+    } catch (_) {
+      continue;
+    }
 
     final contextId = row['id'] as String;
     result[chunk.stableId] = AgentContext(
