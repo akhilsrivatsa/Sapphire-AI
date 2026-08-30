@@ -61,7 +61,18 @@ Future<Map<String, SectionCodeContext>> analyzeChangedFiles(
 
     for (final chunk in chunks) {
       final midLine = ((chunk.startLine + chunk.endLine) / 2).round();
-      final enclosing = enclosingDefinition(definitions, midLine);
+      final candidate = enclosingDefinition(definitions, midLine);
+      // A definition only really describes this chunk if it contains the
+      // chunk's *whole* range, not just its midpoint -- otherwise a chunk
+      // that's actually a whole new file with several functions in it
+      // (one big hunk, common for newly added files) would get labeled
+      // as whatever single function happens to sit at the midpoint, and
+      // a "Functions only" filter would then show that entire file's
+      // diff, not just a function. Better to leave it unclassified than
+      // mislabel a chunk that's bigger than any one definition.
+      final enclosing = candidate != null && candidate.startLine <= chunk.startLine && candidate.endLine >= chunk.endLine
+          ? candidate
+          : null;
       results[chunk.stableId] = SectionCodeContext(kind: enclosing?.kind);
       if (enclosing != null) {
         stableIdsByDefinedName.putIfAbsent(enclosing.name, () => {}).add(chunk.stableId);
