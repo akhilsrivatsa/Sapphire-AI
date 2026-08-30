@@ -4,7 +4,13 @@ import 'package:diffstate/tree_sitter/syntax_node.dart';
 
 /// Builds a node with no children, for leaf pieces like an identifier.
 SyntaxNode _leaf(String type, String text, int line) {
-  return SyntaxNode(type: type, text: text, startLine: line, endLine: line, children: []);
+  return SyntaxNode(
+    type: type,
+    text: text,
+    startLine: line,
+    endLine: line,
+    children: [],
+  );
 }
 
 void main() {
@@ -19,7 +25,13 @@ void main() {
         endLine: 9,
         children: [_leaf('identifier', 'calculateTotal', 4)],
       );
-      final root = SyntaxNode(type: 'program', text: '', startLine: 0, endLine: 9, children: [function]);
+      final root = SyntaxNode(
+        type: 'program',
+        text: '',
+        startLine: 0,
+        endLine: 9,
+        children: [function],
+      );
 
       final defs = findDefinitions(root);
 
@@ -45,7 +57,13 @@ void main() {
         endLine: 6,
         children: [_leaf('identifier', 'Section', 1), method],
       );
-      final root = SyntaxNode(type: 'program', text: '', startLine: 0, endLine: 6, children: [classNode]);
+      final root = SyntaxNode(
+        type: 'program',
+        text: '',
+        startLine: 0,
+        endLine: 6,
+        children: [classNode],
+      );
 
       final defs = findDefinitions(root);
 
@@ -63,7 +81,13 @@ void main() {
         endLine: 2,
         children: [], // no identifier -- e.g. an anonymous function literal
       );
-      final root = SyntaxNode(type: 'program', text: '', startLine: 0, endLine: 2, children: [anonymous]);
+      final root = SyntaxNode(
+        type: 'program',
+        text: '',
+        startLine: 0,
+        endLine: 2,
+        children: [anonymous],
+      );
 
       expect(findDefinitions(root), isEmpty);
     });
@@ -100,8 +124,18 @@ void main() {
   group('enclosingDefinition', () {
     test('prefers the smallest enclosing range when definitions nest', () {
       final defs = [
-        CodeDefinition(name: 'Section', kind: 'class', startLine: 1, endLine: 20),
-        CodeDefinition(name: 'save', kind: 'function', startLine: 5, endLine: 8),
+        CodeDefinition(
+          name: 'Section',
+          kind: 'class',
+          startLine: 1,
+          endLine: 20,
+        ),
+        CodeDefinition(
+          name: 'save',
+          kind: 'function',
+          startLine: 5,
+          endLine: 8,
+        ),
       ];
 
       final result = enclosingDefinition(defs, 6);
@@ -110,13 +144,27 @@ void main() {
     });
 
     test('falls back to the only enclosing definition when nothing nests', () {
-      final defs = [CodeDefinition(name: 'Section', kind: 'class', startLine: 1, endLine: 20)];
+      final defs = [
+        CodeDefinition(
+          name: 'Section',
+          kind: 'class',
+          startLine: 1,
+          endLine: 20,
+        ),
+      ];
 
       expect(enclosingDefinition(defs, 15)?.name, 'Section');
     });
 
     test('returns null when the line falls outside every definition', () {
-      final defs = [CodeDefinition(name: 'Section', kind: 'class', startLine: 1, endLine: 20)];
+      final defs = [
+        CodeDefinition(
+          name: 'Section',
+          kind: 'class',
+          startLine: 1,
+          endLine: 20,
+        ),
+      ];
 
       expect(enclosingDefinition(defs, 25), isNull);
     });
@@ -124,17 +172,29 @@ void main() {
 
   group('plausiblyReferences', () {
     test('matches a whole-word occurrence of the name', () {
-      expect(plausiblyReferences('return calculateTotal(items);', 'calculateTotal'), isTrue);
+      expect(
+        plausiblyReferences('return calculateTotal(items);', 'calculateTotal'),
+        isTrue,
+      );
     });
 
-    test('does not match a name that only appears as part of a longer identifier', () {
-      // "total" should not "find" a reference inside "calculateTotal" --
-      // otherwise short/common names would produce false relationships.
-      expect(plausiblyReferences('return calculateTotal(items);', 'total'), isFalse);
-    });
+    test(
+      'does not match a name that only appears as part of a longer identifier',
+      () {
+        // "total" should not "find" a reference inside "calculateTotal" --
+        // otherwise short/common names would produce false relationships.
+        expect(
+          plausiblyReferences('return calculateTotal(items);', 'total'),
+          isFalse,
+        );
+      },
+    );
 
     test('does not match when the name is absent entirely', () {
-      expect(plausiblyReferences('return other(items);', 'calculateTotal'), isFalse);
+      expect(
+        plausiblyReferences('return other(items);', 'calculateTotal'),
+        isFalse,
+      );
     });
   });
 }

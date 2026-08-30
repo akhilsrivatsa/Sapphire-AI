@@ -8,6 +8,7 @@ import 'adapters/github_adapter.dart';
 import 'adapters/github_app_adapter.dart';
 import 'agent_context.dart';
 import 'agent_context_manifest.dart';
+import 'agent_context_supabase.dart';
 import 'auth.dart';
 import 'brand.dart';
 import 'demo_review.dart';
@@ -180,9 +181,10 @@ class ReviewPage {
     final Map<String, ReviewStatus> savedState;
     Map<String, SectionCodeContext> codeContextByStableId;
     Map<String, AgentContext> agentContextByStableId;
+    String? pullRequestId;
     if (persistReviewState) {
       try {
-        final pullRequestId = await upsertPullRequest(
+        pullRequestId = await upsertPullRequest(
           owner: owner,
           repo: repo,
           number: prNumber,
@@ -221,12 +223,16 @@ class ReviewPage {
     }
 
     try {
-      agentContextByStableId = await loadAgentContextManifest(
-        files,
-        chunksByFilePath,
-      );
+      // Real PRs with persistence on read from Supabase -- real access
+      // control, not a git file anyone with repo access can read
+      // forever. Preview mode has no pull_request_id to key off (it
+      // skips persistence entirely by design), so it falls back to the
+      // git sidecar manifest instead of showing no agent context at all.
+      agentContextByStableId = pullRequestId != null
+          ? await loadAgentContextFromSupabase(pullRequestId, chunksByFilePath)
+          : await loadAgentContextManifest(files, chunksByFilePath);
     } catch (e) {
-      web.console.error('Agent context manifest failed: $e'.toJS);
+      web.console.error('Agent context load failed: $e'.toJS);
       agentContextByStableId = {};
     }
 

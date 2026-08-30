@@ -4,12 +4,14 @@
 /// classification/relationship data, the same graceful fallback as any
 /// other unsupported case in this app (see DESIGN.md).
 const _grammarUrlsByExtension = {
-  'dart': 'https://unpkg.com/tree-sitter-wasms@0.1.13/out/tree-sitter-dart.wasm',
+  'dart':
+      'https://unpkg.com/tree-sitter-wasms@0.1.13/out/tree-sitter-dart.wasm',
   'js': 'https://unpkg.com/tree-sitter-wasms@0.1.13/out/tree-sitter-javascript.wasm',
   'jsx': 'https://unpkg.com/tree-sitter-wasms@0.1.13/out/tree-sitter-javascript.wasm',
   'ts': 'https://unpkg.com/tree-sitter-wasms@0.1.13/out/tree-sitter-typescript.wasm',
   'tsx': 'https://unpkg.com/tree-sitter-wasms@0.1.13/out/tree-sitter-tsx.wasm',
-  'py': 'https://unpkg.com/tree-sitter-wasms@0.1.13/out/tree-sitter-python.wasm',
+  'py':
+      'https://unpkg.com/tree-sitter-wasms@0.1.13/out/tree-sitter-python.wasm',
 };
 
 /// The grammar WASM URL for a file, based on its extension — null if this

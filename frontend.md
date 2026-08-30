@@ -151,8 +151,7 @@ truncated manifests when full content is unavailable.
 
 ## Agent context contract
 
-`.diffstate/agent-context.json` is versioned and maps context to a changed file
-and optional start line. The frontend validates the payload and exposes:
+The frontend exposes the same shape regardless of where it came from:
 
 - Agent/model identity and capture time.
 - Originating prompt and prompt version.
@@ -161,8 +160,22 @@ and optional start line. The frontend validates the payload and exposes:
 - Observable prompt, plan, tool, decision, edit, and check events.
 - Evidence references, confidence, and human/agent disagreements.
 
-Future backend ingestion may persist this shape, but must not fabricate missing
-context or collect private chain-of-thought.
+**Source, updated 2026-08-29**: for any real PR with persistence enabled, this
+now comes from Supabase (`ai_contexts` and its two child tables,
+`supabase/migrations/0003_ai_contexts.sql`) via `loadAgentContextFromSupabase`
+in `app/lib/agent_context_supabase.dart`, matched to a diff chunk by
+`matchDiffChunk()` (extracted out of `agent_context_manifest.dart`, shared by
+both sources). This replaced the original `.diffstate/agent-context.json`
+git-committed sidecar as the real path: that file had no access control at
+all — see `BACKEND.md`'s "Phase 11" section for why that stopped being
+acceptable. The sidecar file and `loadAgentContextManifest` still exist and
+are still used, but only as the fallback for preview mode (`?preview=1`),
+which explicitly skips persistence and so has no `pull_request_id` to key a
+Supabase read off.
+
+A real capture tool now exists too (`capture/`, phase 11B) — see
+`docs/changes/0011-agent-context-capture-cli.md` and
+`docs/changes/0012-agent-context-supabase-storage.md`.
 
 ## Required verification
 
