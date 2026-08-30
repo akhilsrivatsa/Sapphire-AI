@@ -11,14 +11,14 @@ Snapshot of the backend side, kept up to date as it changes. Pairs with `fronten
 
 ## Database schema
 
-Three tables (`supabase/migrations/0001_init.sql`, `0002_fix_upsert_rls.sql`):
+Six tables (`supabase/migrations/0001_init.sql`, `0002_fix_upsert_rls.sql`, `0003_ai_contexts.sql`):
 
 - **`pull_requests`** — one row per PR DiffState has ever loaded. `owner`, `repo`, `number`, `title`, `url`. Unique on `(owner, repo, number)`.
 - **`sections`** — one row per reviewable chunk of a diff. `pull_request_id` (FK), `file_path`, `stable_id` (hash of file path + normalized chunk text — an edited chunk gets a *new* stable_id, so it's treated as unreviewed rather than silently keeping a stale decision), `start_line`, `end_line`, `is_simple`. Unique on `(pull_request_id, stable_id)`.
 - **`review_states`** — one row per (section, reviewer) decision. `section_id` (FK), `reviewer_id` (FK to `auth.users`), `status` (`lgtm` | `needs_changes` | `deferred`), `updated_at`. Unique on `(section_id, reviewer_id)`.
-- **`ai_contexts`** — does not exist yet. Phase 11A (agent-context review UI, see `docs/changes/0010-agent-context-ui.md`) currently transports its data via a versioned `.diffstate/agent-context.json` file committed in the reviewed repo itself, not through Supabase at all — so no migration was needed to ship that. A real `ai_contexts` table is only needed once there's durable server-side storage/ingestion, which hasn't been designed yet.
+- **`ai_contexts`** / **`ai_context_activities`** / **`ai_context_evidence`** — real storage for captured agent context, added 2026-08-29 to replace the git-committed `.diffstate/agent-context.json` sidecar phase 11A/11B used to prove the concept out (see "Phase 11" below for why that file has no access control and shouldn't be the permanent transport). Mirrors the exact shape `app/lib/agent_context.dart` already defines. Matched to a diff section by `(pull_request_id, file_path, start_line)` — the same file-path-plus-optional-start-line scheme the sidecar manifest already uses — rather than `section_id`, since a capture tool may run before anyone has opened that PR in DiffState and created any `sections` rows for it. **Created, not yet read or written by any code** — see "Phase 11" below.
 
-**Row-level security**: `pull_requests` and `sections` are readable/writable (insert + update, not delete) by anyone signed in — they just describe PR/diff structure, not anyone's opinion. `review_states` is where privacy actually matters: a reviewer can only ever read or write their *own* rows (`auth.uid() = reviewer_id`) — deliberate (multi-reviewer visibility was decided against for now).
+**Row-level security**: `pull_requests`, `sections`, and `ai_contexts`/`ai_context_activities`/`ai_context_evidence` are readable/writable (insert + update, not delete) by anyone signed in — they describe PR/diff/agent-context structure, not anyone's private opinion. `review_states` is where privacy actually matters: a reviewer can only ever read or write their *own* rows (`auth.uid() = reviewer_id`) — deliberate (multi-reviewer visibility was decided against for now). Agent context follows the `sections` pattern, not `review_states`', because it describes how the PR was built — a shared, PR-level fact every reviewer should see the same version of — not a personal opinion.
 
 No table stores diff or file content — only metadata (hashes, line numbers, status). Actual code is always fetched live from GitHub, never persisted.
 
@@ -88,12 +88,18 @@ For public repos, straight from the browser, unauthenticated:
 - `GET /repos/{owner}/{repo}/pulls` — every open PR, with author + requested reviewers (backs the dashboard)
 - Each changed file's `raw_url` (from the files response above) — full content, used by tree-sitter classification and (for public repos) agent-context manifest validation
 
-## Phase 11 (AI context capture) — current split
+## Phase 11 (AI context capture) — current state
 
-The frontend contract and UI (phase 11A) are done — see `docs/changes/0010-agent-context-ui.md` and `frontend.md`'s "Agent context contract". It deliberately needs **no backend work** to demo: a `.diffstate/agent-context.json` file committed alongside the code is the whole transport for now. What's still genuinely open, backend-side, if/when this goes further:
-- A real `ai_contexts` table + migration (schema not designed).
-- Some way for a *modified* private-repo file's manifest to be validated with trusted content (same underlying gap as `github-app-pr-files` above).
-- Any durable ingestion path (a capture tool, an editor extension, something else) — not decided; the sidecar-file approach means none of this is blocking today.
+All three sub-phases are done: frontend contract + UI (11A, PR #10, `docs/changes/0010-agent-context-ui.md`), a capture tool (11B, `capture/`, `docs/changes/0011-agent-context-capture-cli.md`), and real storage (11C, `docs/changes/0012-agent-context-supabase-storage.md`). `capture/` writes to `ai_contexts`/`ai_context_activities`/`ai_context_evidence` using the Supabase service role key; `app/lib/review_page.dart` reads from there for any real PR with persistence on, via `app/lib/agent_context_supabase.dart`.
+
+The original git-committed `.diffstate/agent-context.json` sidecar — which had **no access control at all**, a real problem once a real captured prompt (not a fixture) got pushed as part of testing 11B — is now only a fallback, used solely by preview mode (`?preview=1`, which skips persistence by design and so has no `pull_request_id` to key a Supabase read off).
+
+Still open:
+- Some way for a *modified* private-repo file's manifest/content to be validated with trusted content (same underlying gap as `github-app-pr-files` above) — affects both this and tree-sitter classification for private repos.
+- `capture/` only supports Claude Code right now. The parser/builder split in that package exists so a second agent could be added without a rework, but nothing else is wired up.
+- "Code the human never actually looked at" isn't in the schema yet — a cross-team schema question, not just a backend gap.
+- The capture tool's write path isn't atomic (delete-then-insert across two HTTP calls) — fine for one person running it locally, not safe for concurrent runs (e.g. from CI) without more work.
+- Real access control was verified structurally (RLS is on, policies match the `sections` pattern) but not yet exercised end-to-end as an actual signed-in reviewer in a browser — worth doing before trusting it fully.
 
 ## Not done yet, no frontend dependency on it either
 
