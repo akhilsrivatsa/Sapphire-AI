@@ -41,13 +41,15 @@ app-facing profile record.
 ## Verification
 
 - `dart analyze`
-- `dart test` - 35 tests passed
+- `dart test` - 37 tests passed
 - `dart pub global run webdev build --release`
 - Desktop and 390 px browser QA of the sign-in screen
 - Live GitHub OAuth callback in an authenticated browser
 - Clean callback URI tests for the root and a specific PR route
 - Live private queue verification against `akhilsrivatsa/diffstate`, returning
   the actual open PR #1 through the deployed GitHub App function
+- Production deployment `dpl_3JTZpv6atvyaizHALdXbqgj2xdkv` is ready and
+  aliased to `https://diffstate.vercel.app`
 - Supabase security advisors: no table/RLS findings; the project reports only
   the existing leaked-password-protection warning, which does not affect the
   GitHub-only OAuth flow
