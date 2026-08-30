@@ -1,4 +1,4 @@
-// Shared by every Edge Function that acts through DiffState's GitHub App
+// Shared by every Edge Function that acts through SapphireAI's GitHub App
 // (currently `github-app-pr-files` and `github-app-pull-requests`) -- the
 // App JWT / installation-token handshake is identical regardless of what
 // a function does with the resulting token, only the final GitHub API

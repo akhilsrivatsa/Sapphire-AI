@@ -12,7 +12,7 @@ class PrivatePullRequestFeedUnavailable implements Exception {
   const PrivatePullRequestFeedUnavailable({this.installUrl});
 }
 
-/// Loads private-repository pull requests through the DiffState GitHub App.
+/// Loads private-repository pull requests through the SapphireAI GitHub App.
 ///
 /// The matching backend function is intentionally a separate deployment from
 /// this frontend. Once `github-app-pull-requests` returns the contract parsed
@@ -42,6 +42,10 @@ class GitHubAppPullRequestFeed implements PullRequestFeed {
         throw const PrivatePullRequestFeedUnavailable();
       }
       rethrow;
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw const PrivatePullRequestFeedUnavailable();
     }
   }
 }

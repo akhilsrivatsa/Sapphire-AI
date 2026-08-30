@@ -29,7 +29,7 @@ http://127.0.0.1:8080/?owner=akhilsrivatsa&repo=diffstate&pr=1&preview=1
 Real PRs can provide captured agent context in
 `.diffstate/agent-context.json`. The version 1 manifest associates prompts,
 reasoning summaries, provenance, observable activity, and evidence with a
-changed file and optional `startLine`. DiffState fetches the sidecar from the
+changed file and optional `startLine`. SapphireAI fetches the sidecar from the
 PR head, maps it to the matching diff section, and keeps the metadata file out
 of the review queue. PR #1 includes a fixture manifest that exercises this
 path end to end.

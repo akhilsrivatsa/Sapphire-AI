@@ -13,10 +13,10 @@ Snapshot of the backend side, kept up to date as it changes. Pairs with `fronten
 
 Six tables (`supabase/migrations/0001_init.sql`, `0002_fix_upsert_rls.sql`, `0003_ai_contexts.sql`):
 
-- **`pull_requests`** — one row per PR DiffState has ever loaded. `owner`, `repo`, `number`, `title`, `url`. Unique on `(owner, repo, number)`.
+- **`pull_requests`** — one row per PR SapphireAI has ever loaded. `owner`, `repo`, `number`, `title`, `url`. Unique on `(owner, repo, number)`.
 - **`sections`** — one row per reviewable chunk of a diff. `pull_request_id` (FK), `file_path`, `stable_id` (hash of file path + normalized chunk text — an edited chunk gets a *new* stable_id, so it's treated as unreviewed rather than silently keeping a stale decision), `start_line`, `end_line`, `is_simple`. Unique on `(pull_request_id, stable_id)`.
 - **`review_states`** — one row per (section, reviewer) decision. `section_id` (FK), `reviewer_id` (FK to `auth.users`), `status` (`lgtm` | `needs_changes` | `deferred`), `updated_at`. Unique on `(section_id, reviewer_id)`.
-- **`ai_contexts`** / **`ai_context_activities`** / **`ai_context_evidence`** — real storage for captured agent context, added 2026-08-29 to replace the git-committed `.diffstate/agent-context.json` sidecar phase 11A/11B used to prove the concept out (see "Phase 11" below for why that file has no access control and shouldn't be the permanent transport). Mirrors the exact shape `app/lib/agent_context.dart` already defines. Matched to a diff section by `(pull_request_id, file_path, start_line)` — the same file-path-plus-optional-start-line scheme the sidecar manifest already uses — rather than `section_id`, since a capture tool may run before anyone has opened that PR in DiffState and created any `sections` rows for it. **Created, not yet read or written by any code** — see "Phase 11" below.
+- **`ai_contexts`** / **`ai_context_activities`** / **`ai_context_evidence`** — real storage for captured agent context, added 2026-08-29 to replace the git-committed `.diffstate/agent-context.json` sidecar phase 11A/11B used to prove the concept out (see "Phase 11" below for why that file has no access control and shouldn't be the permanent transport). Mirrors the exact shape `app/lib/agent_context.dart` already defines. Matched to a diff section by `(pull_request_id, file_path, start_line)` — the same file-path-plus-optional-start-line scheme the sidecar manifest already uses — rather than `section_id`, since a capture tool may run before anyone has opened that PR in SapphireAI and created any `sections` rows for it. **Created, not yet read or written by any code** — see "Phase 11" below.
 
 **Row-level security**: `pull_requests`, `sections`, and `ai_contexts`/`ai_context_activities`/`ai_context_evidence` are readable/writable (insert + update, not delete) by anyone signed in — they describe PR/diff/agent-context structure, not anyone's private opinion. `review_states` is where privacy actually matters: a reviewer can only ever read or write their *own* rows (`auth.uid() = reviewer_id`) — deliberate (multi-reviewer visibility was decided against for now). Agent context follows the `sections` pattern, not `review_states`', because it describes how the PR was built — a shared, PR-level fact every reviewer should see the same version of — not a personal opinion.
 
@@ -34,7 +34,7 @@ No table stores diff or file content — only metadata (hashes, line numbers, st
 1. **OAuth App** (via Supabase Auth) — the sign-in flow above. Zero scopes, identity only.
 2. **GitHub App** ("DiffState Reviews", https://github.com/apps/diffstate-reviews) — separate, installed per-repo, used for anything requiring real repo access:
    - **Contents: Read** — file contents on repos it's installed on.
-   - **Pull requests: Read & write** — read for private-repo PR data; write is what lets DiffState merge a PR.
+   - **Pull requests: Read & write** — read for private-repo PR data; write is what lets SapphireAI merge a PR.
    - Install URL: `https://github.com/apps/diffstate-reviews/installations/new`.
    - Secrets it needs: `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (already set in Supabase).
 
@@ -42,7 +42,7 @@ Public repos never touch the GitHub App — read directly, unauthenticated, from
 
 ## Edge Functions — deployed today
 
-Both live behind Supabase's own auth check (Verify JWT, on by default) — a caller has to be signed in to DiffState before either runs.
+Both live behind Supabase's own auth check (Verify JWT, on by default) — a caller has to be signed in to SapphireAI before either runs.
 
 ### `github-app-pr-files`
 Fetches a PR's changed files through the GitHub App's installation token.
@@ -54,7 +54,7 @@ Fetches a PR's changed files through the GitHub App's installation token.
 - **`rawContent` (added 2026-08-30)**: each non-removed file's full content at the PR's head sha, fetched by the function itself through GitHub's contents API (the installation token can't safely reach the browser, unlike the public path's plain URL) — concurrently across all changed files, not sequentially. Null on a per-file failure (binary, too large) rather than failing the whole request. This is what makes tree-sitter classification and agent-context manifest validation work on private repos at all — see `docs/changes/0013-private-repo-content-and-code-kind-filter.md`.
 
 ### `github-app-merge-pr`
-Merges a PR through the GitHub App's installation token — the one write action DiffState can take.
+Merges a PR through the GitHub App's installation token — the one write action SapphireAI can take.
 - **Request**: `POST { owner, repo, number }`
 - **Success (200)**: `{ merged: true }`
 - **App not installed (404)**: `{ error: "not_installed", installUrl }`
@@ -71,7 +71,7 @@ Lists every open PR in one repo through the GitHub App's installation token — 
 - **App not installed (404)**: `{ error: "not_installed", installUrl: string }`
 - **Other failure (500)**: `{ error: string }`
 - Dart caller: `GitHubAppPullRequestFeed.fetchOpenPullRequests` (`app/lib/adapters/github_app_pull_request_feed.dart`, from PR #11) — was already wired to call this and getting `PrivatePullRequestFeedUnavailable` before this function existed. Deployed 2026-08-30, verified directly against this repo's own PR list.
-- This, together with the `rawContent` addition above, is what "sign in and use DiffState on any repo you've installed the App on" actually needed — see `docs/changes/0013-private-repo-content-and-code-kind-filter.md` for the access-model decision (self-serve App install, not a broader OAuth scope).
+- This, together with the `rawContent` addition above, is what "sign in and use SapphireAI on any repo you've installed the App on" actually needed — see `docs/changes/0013-private-repo-content-and-code-kind-filter.md` for the access-model decision (self-serve App install, not a broader OAuth scope).
 
 ### `_shared/github_app.ts`
 Not callable directly — the App JWT / installation-token handshake, shared by every function above. `getInstallationToken(owner, repo)` → a token, or `null` if the App isn't installed there. Any new function acting through the GitHub App should use this instead of reimplementing it. (This existed once before, on the still-unmerged `feat/merge-from-diffstate` branch — recreated here rather than left duplicated a third time; see the 0013 doc.)

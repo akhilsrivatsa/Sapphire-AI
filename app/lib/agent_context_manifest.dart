@@ -89,7 +89,11 @@ Map<String, AgentContext> parseAgentContextManifest(
 /// sidecar manifest, and Supabase-backed storage) so "which section does
 /// this belong to" means exactly the same thing regardless of where the
 /// data came from.
-DiffChunk matchDiffChunk(String filePath, int? startLine, Map<String, List<DiffChunk>> chunksByFilePath) {
+DiffChunk matchDiffChunk(
+  String filePath,
+  int? startLine,
+  Map<String, List<DiffChunk>> chunksByFilePath,
+) {
   final chunks = chunksByFilePath[filePath] ?? const <DiffChunk>[];
   if (chunks.isEmpty) {
     throw FormatException('No changed section found for $filePath.');
@@ -97,14 +101,19 @@ DiffChunk matchDiffChunk(String filePath, int? startLine, Map<String, List<DiffC
 
   if (startLine == null) {
     if (chunks.length != 1) {
-      throw FormatException('$filePath has multiple diff sections; startLine is required.');
+      throw FormatException(
+        '$filePath has multiple diff sections; startLine is required.',
+      );
     }
     return chunks.single;
   }
 
   return chunks.firstWhere(
-    (candidate) => candidate.startLine <= startLine && candidate.endLine >= startLine,
-    orElse: () => throw FormatException('No changed section in $filePath contains line $startLine.'),
+    (candidate) =>
+        candidate.startLine <= startLine && candidate.endLine >= startLine,
+    orElse: () => throw FormatException(
+      'No changed section in $filePath contains line $startLine.',
+    ),
   );
 }
 

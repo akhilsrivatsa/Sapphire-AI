@@ -1,6 +1,6 @@
 # diffstate_capture
 
-Reads a Claude Code session transcript and writes `.diffstate/agent-context.json` — the manifest format DiffState's review page already knows how to display (see `app/lib/agent_context_manifest.dart` in the main app, and `frontend.md`'s "Agent context contract").
+Reads a Claude Code session transcript and writes `.diffstate/agent-context.json` — the manifest format SapphireAI's review page already knows how to display (see `app/lib/agent_context_manifest.dart` in the main app, and `frontend.md`'s "Agent context contract").
 
 This is a standalone Dart package, separate from `app/` (which is web-only) — this tool needs `dart:io` to read local session files and run `git`, neither of which a browser can do.
 
@@ -23,7 +23,7 @@ dart run bin/diffstate_capture.dart \
   --out /path/to/repo/.diffstate/agent-context.json
 ```
 
-Run it, then commit the resulting `.diffstate/agent-context.json` alongside your code changes — that's the whole integration. The DiffState review page picks it up automatically once it's part of a PR.
+Run it, then commit the resulting `.diffstate/agent-context.json` alongside your code changes — that's the whole integration. The SapphireAI review page picks it up automatically once it's part of a PR.
 
 ## What it actually captures, and how
 

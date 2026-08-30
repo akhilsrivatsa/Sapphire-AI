@@ -5,8 +5,8 @@
 Two real, previously-documented backend gaps were finally closed, plus a small frontend feature to make one of them visible:
 
 1. **Tree-sitter classification and agent-context manifest validation silently did nothing on private repos.** `github-app-pr-files` only ever returned diff patches, never full file content — a known, already-documented limitation that stayed low-stakes right up until this repo itself went private, at which point it stopped affecting "occasional private repos" and started affecting *every* PR here.
-2. **The dashboard couldn't list PRs for private repos at all.** The frontend (`github_app_pull_request_feed.dart`, PR #11) had already been calling a `github-app-pull-requests` function that didn't exist yet, showing an "install DiffState" prompt in the meantime.
-3. Together, these were the last missing pieces for "sign in and use DiffState on any repo" — via self-serve GitHub App install, the access model explicitly chosen over broadening the OAuth sign-in scope (see conversation: the zero-scope sign-in decision was deliberate from early in this project, and broadening it wasn't going to happen without a real reason).
+2. **The dashboard couldn't list PRs for private repos at all.** The frontend (`github_app_pull_request_feed.dart`, PR #11) had already been calling a `github-app-pull-requests` function that didn't exist yet, showing an "install SapphireAI" prompt in the meantime.
+3. Together, these were the last missing pieces for "sign in and use SapphireAI on any repo" — via self-serve GitHub App install, the access model explicitly chosen over broadening the OAuth sign-in scope (see conversation: the zero-scope sign-in decision was deliberate from early in this project, and broadening it wasn't going to happen without a real reason).
 
 ## What changed
 
@@ -28,7 +28,7 @@ Two real, previously-documented backend gaps were finally closed, plus a small f
 
 ```
 Private repo, GitHub App installed:
-  github-app-pull-requests → dashboard lists real open PRs (was: "install DiffState" forever)
+  github-app-pull-requests → dashboard lists real open PRs (was: "install SapphireAI" forever)
                                 │
                                 pick a PR
                                 │
@@ -42,7 +42,7 @@ Private repo, GitHub App installed:
 
 ## Worth understanding, not obvious from a skim
 
-- **`_shared/github_app.ts` isn't actually new — it existed once already**, on `feat/merge-from-diffstate`, a branch built earlier for the "merge a PR from inside DiffState" feature that never got merged to `master`. When `github-app-pull-requests` tried to import it, the deploy failed with a missing-file error, because that branch's work was never on `master` at all. Rather than duplicate the JWT handshake a third time (it would've been the third copy: the original inline one, the merge-from-diffstate one, this one), it was recreated properly here and `github-app-pr-files` was refactored to use it too — so there's exactly one copy again, not a growing pile of near-identical ones.
+- **`_shared/github_app.ts` isn't actually new — it existed once already**, on `feat/merge-from-diffstate`, a branch built earlier for the "merge a PR from inside SapphireAI" feature that never got merged to `master`. When `github-app-pull-requests` tried to import it, the deploy failed with a missing-file error, because that branch's work was never on `master` at all. Rather than duplicate the JWT handshake a third time (it would've been the third copy: the original inline one, the merge-from-diffstate one, this one), it was recreated properly here and `github-app-pr-files` was refactored to use it too — so there's exactly one copy again, not a growing pile of near-identical ones.
 - **This is what actually made the private-repo classification gap visible in the first place.** It went unnoticed for a while because it only affected "someone else's private repo" — a low-visibility failure mode. It became impossible to miss only once this repo itself switched to private and every PR stopped showing classification badges at all.
 - **The access-model decision this unblocks was made explicitly, not assumed**: self-serve GitHub App install (existing per-repo, revocable, explicit) over broadening the OAuth sign-in scope (would've reversed an earlier deliberate zero-scope decision). Both `github-app-pull-requests` and the private-repo file-content fetch are exactly the pieces that decision needed — nothing here required touching sign-in at all.
 - **Concurrent content fetching, not sequential** — a PR with many changed files would otherwise mean one GitHub API round trip per file, in sequence, which adds up. All content fetches for one PR happen in parallel via `Promise.all`.

@@ -1,4 +1,8 @@
-# DiffState frontend
+# SapphireAI frontend
+
+SapphireAI is the product name. `diffstate` remains the repository, Dart
+package, local-storage namespace, and current Vercel project slug so existing
+links and persisted sessions continue to work.
 
 This document is the working contract for the browser application in `app/`.
 It records what the frontend owns, the product and engineering standards it
@@ -55,6 +59,10 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
   layouts, decorative cards, and oversized typography inside work surfaces.
 - Preserve the graphite navigation rail, neutral canvas, restrained borders,
   and established provenance colors.
+- Treat the dashboard as a review workbench: use the persistent workspace rail,
+  sticky command header, live queue metrics, and metadata-rich PR rows. Every
+  metric and status must be derived from the pull request feed; never invent
+  urgency, readiness, risk, or reviewer state for visual effect.
 - Use compact controls with stable dimensions so loading, filters, badges, and
   review-state changes do not shift the layout.
 - Use native controls with clear labels, keyboard focus, and meaningful empty
@@ -63,6 +71,8 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
   repeated PR or review items where a boundary is useful.
 - At 390 px, page-level horizontal overflow is not allowed. Code and dense
   control groups may use their own local scrolling regions.
+- Keep motion purposeful and brief, and disable nonessential animation when
+  the user requests reduced motion.
 - Show concise reasoning summaries and observable events. Never request, store,
   or display private hidden chain-of-thought.
 
@@ -118,7 +128,7 @@ Successful response:
 
 Backend requirements:
 
-- Authenticate the DiffState session before accessing the GitHub App.
+- Authenticate the SapphireAI session before accessing the GitHub App.
 - Resolve the installation for exactly the requested owner/repository.
 - Return every open PR, paginated, newest-updated first.
 - Return only the fields above; never return an installation token.
@@ -188,6 +198,24 @@ dart pub global run webdev build --release
 User-facing changes also require browser QA against a real PR plus desktop and
 390 px layouts. Demo-route QA is supplemental and cannot replace real data QA.
 
+## Authentication and profiles
+
+- Supabase project: `vtndflbwyjhpxdmuxzlb`.
+- GitHub OAuth is the only account entry point. The same flow signs in existing
+  users and creates first-time Supabase Auth users; do not build a parallel
+  password store in the frontend.
+- The OAuth callback returns to the exact dashboard or PR route the user
+  started from. Auth callback parameters are removed after exchange.
+- Supabase Auth owns credentials, provider identities, and sessions.
+- `public.profiles` is the app-facing user record. It stores only the user id,
+  GitHub login, display name, avatar URL, and timestamps.
+- Profile RLS is owner-only: `auth.uid() = profiles.id` for select, insert, and
+  update. Never authorize repository access from editable user metadata.
+- Profile synchronization is best effort and must not prevent a user from
+  viewing a public pull request when the profile API is temporarily unavailable.
+- Sign-in controls must show a pending state, reject duplicate clicks, render a
+  recoverable error, and never leave an unhandled promise rejection.
+
 ## Deployment
 
 Vercel is the current production host. Deployments use a local Dart release
@@ -197,12 +225,16 @@ remote build image and generated JavaScript is not committed to Git.
 - Project: `bharath-raghunaths-projects/diffstate`
 - Production URL: `https://diffstate.vercel.app`
 - Initial production deployment: `dpl_GyzjT7qLHKweGLQKEX82kRCipivX`
+- Initial SapphireAI production deployment: `dpl_3JTZpv6atvyaizHALdXbqgj2xdkv`
+- Latest integrated production deployment: `dpl_FXHyfWBovkrocomGBRfFhnRGoSSt`
 - Verified on 2026-08-29 with `dart-lang/http#1917` and seven live sections.
+- Verified on 2026-08-30 with the real private `akhilsrivatsa/diffstate#1`
+  queue, agent context, profile persistence, and a clean OAuth callback URL.
 
 Prerequisites:
 
 - Dart SDK compatible with `app/pubspec.yaml`.
-- An authenticated Vercel account with access to the DiffState project.
+- An authenticated Vercel account with access to the `diffstate` project.
 - Node.js/npm for the pinned Vercel CLI invocation.
 
 First-time project setup:
@@ -215,20 +247,36 @@ npx --yes vercel@59.10.0 link --yes --project diffstate
 Build and deploy production:
 
 ```sh
-./scripts/prepare-vercel-output.sh
-npx --yes vercel@59.10.0 deploy --prebuilt --prod
+./scripts/deploy-vercel-production.sh
 ```
 
-The first command runs `dart pub get` and `webdev build --release`, then writes
-only `index.html`, `main.dart.js`, and `styles.css` to `.vercel/output/static`.
-The second command uploads that exact tested artifact. `.vercel/` is local
-project state and must never be committed. Use `vercel inspect URL` after a
-deployment and verify the production URL against a real public PR.
+The script runs `dart pub get` and `webdev build --release`, then writes the
+HTML, JavaScript, CSS, and favicon to `.vercel/output/static`. It copies that
+artifact and the local project linkage into a temporary metadata-free directory
+before invoking Vercel. This is required because the private GitHub repository
+is collaborator-owned and Vercel Hobby otherwise blocks the release as private
+repository collaboration based on Git commit metadata. `.vercel/` remains
+local project state and must never be committed. Use `vercel inspect URL` after
+a deployment and verify the production URL against a real private and public PR.
 
-Supabase must allow `https://diffstate.vercel.app/**` in its OAuth redirect URL
-configuration before hosted GitHub sign-in can complete. Backend Edge
-Functions remain separate deployments; deploying the Vercel frontend does not
-deploy or modify anything under `supabase/`.
+Supabase Auth URL Configuration must use `https://diffstate.vercel.app` as the
+Site URL and allow `https://diffstate.vercel.app/**`. Local development should
+also allow `http://127.0.0.1:*/**` and `http://localhost:*/**`. The GitHub OAuth
+provider must use the dedicated OAuth App named `SapphireAI`; its callback is
+`https://vtndflbwyjhpxdmuxzlb.supabase.co/auth/v1/callback`. Keep the client
+secret in GitHub and Supabase only, never in the repository or frontend build.
+
+Database and Edge Function deployment is separate from Vercel:
+
+```sh
+npx --yes supabase@2.116.0 login
+npx --yes supabase@2.116.0 link --project-ref vtndflbwyjhpxdmuxzlb
+npx --yes supabase@2.116.0 db push --linked
+npx --yes supabase@2.116.0 functions deploy github-app-pull-requests --use-api
+```
+
+The profile migration must be applied before releasing frontend profile sync.
+Deploying the Vercel frontend alone does not modify anything under `supabase/`.
 
 ### Legacy GitHub Pages
 

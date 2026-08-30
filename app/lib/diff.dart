@@ -1,5 +1,7 @@
 import 'dart:convert';
+
 import 'package:crypto/crypto.dart';
+
 import 'models.dart';
 
 // Matches a diff chunk header, e.g. "@@ -14,7 +14,8 @@". Shared regardless
@@ -36,7 +38,9 @@ List<DiffChunk> splitDiffIntoChunks(String filePath, String diffText) {
   void finishCurrentChunk() {
     if (currentHeader == null) return; // nothing collected yet
 
-    final changedLines = currentLines.skip(1); // everything except the "@@" header line itself
+    final changedLines = currentLines.skip(
+      1,
+    ); // everything except the "@@" header line itself
     final addedCount = changedLines.where((l) => l.startsWith('+')).length;
     final removedCount = changedLines.where((l) => l.startsWith('-')).length;
     final chunkText = currentLines.join('\n');
@@ -60,8 +64,12 @@ List<DiffChunk> splitDiffIntoChunks(String filePath, String diffText) {
       finishCurrentChunk();
       currentHeader = line;
       currentLines = [line];
-      startLine = int.parse(headerMatch.group(3)!); // start line in the new version of the file
-      lineCount = headerMatch.group(4) != null ? int.parse(headerMatch.group(4)!) : 1;
+      startLine = int.parse(
+        headerMatch.group(3)!,
+      ); // start line in the new version of the file
+      lineCount = headerMatch.group(4) != null
+          ? int.parse(headerMatch.group(4)!)
+          : 1;
     } else if (currentHeader != null) {
       currentLines.add(line);
     }
@@ -77,15 +85,24 @@ List<DiffChunk> splitDiffIntoChunks(String filePath, String diffText) {
 /// A chunk counts as trivial if it changes very few lines overall
 /// ([maxLines] or fewer), or if every changed line is just a comment (so a
 /// large comment-only edit still counts as trivial even past the line cap).
-bool _isTrivialChange(Iterable<String> changedLines, int addedCount, int removedCount, {int maxLines = 3}) {
+bool _isTrivialChange(
+  Iterable<String> changedLines,
+  int addedCount,
+  int removedCount, {
+  int maxLines = 3,
+}) {
   if (addedCount + removedCount <= maxLines) return true;
 
   final addedOrRemovedText = changedLines
       .where((l) => l.startsWith('+') || l.startsWith('-'))
-      .map((l) => l.substring(1).trim()) // drop the leading +/- and surrounding whitespace
+      .map(
+        (l) => l.substring(1).trim(),
+      ) // drop the leading +/- and surrounding whitespace
       .where((l) => l.isNotEmpty);
 
-  return addedOrRemovedText.every((l) => l.startsWith('//') || l.startsWith('*') || l.startsWith('#'));
+  return addedOrRemovedText.every(
+    (l) => l.startsWith('//') || l.startsWith('*') || l.startsWith('#'),
+  );
 }
 
 /// Computes a stable id for a chunk, so the same chunk of code has the same
@@ -97,7 +114,10 @@ bool _isTrivialChange(Iterable<String> changedLines, int addedCount, int removed
 /// whitespace on each line ignored, so invisible whitespace-only
 /// differences don't change the id).
 String _computeStableId(String filePath, String diffText) {
-  final normalizedText = diffText.split('\n').map((l) => l.trimRight()).join('\n');
+  final normalizedText = diffText
+      .split('\n')
+      .map((l) => l.trimRight())
+      .join('\n');
   final bytesToHash = utf8.encode('$filePath\n$normalizedText');
   return sha256.convert(bytesToHash).toString();
 }

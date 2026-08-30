@@ -16,7 +16,10 @@ Future<Map<String, AgentContext>> loadAgentContextFromSupabase(
   String pullRequestId,
   Map<String, List<DiffChunk>> chunksByFilePath,
 ) async {
-  final contextRows = await supabase.from('ai_contexts').select().eq('pull_request_id', pullRequestId);
+  final contextRows = await supabase
+      .from('ai_contexts')
+      .select()
+      .eq('pull_request_id', pullRequestId);
   if (contextRows.isEmpty) return {};
 
   final contextIds = contextRows.map((row) => row['id'] as String).toList();
@@ -28,7 +31,9 @@ Future<Map<String, AgentContext>> loadAgentContextFromSupabase(
       .order('position');
   final activitiesByContextId = <String, List<Map<String, dynamic>>>{};
   for (final row in activityRows) {
-    activitiesByContextId.putIfAbsent(row['ai_context_id'] as String, () => []).add(row);
+    activitiesByContextId
+        .putIfAbsent(row['ai_context_id'] as String, () => [])
+        .add(row);
   }
 
   final evidenceRows = await supabase
@@ -38,7 +43,9 @@ Future<Map<String, AgentContext>> loadAgentContextFromSupabase(
       .order('position');
   final evidenceByContextId = <String, List<Map<String, dynamic>>>{};
   for (final row in evidenceRows) {
-    evidenceByContextId.putIfAbsent(row['ai_context_id'] as String, () => []).add(row);
+    evidenceByContextId
+        .putIfAbsent(row['ai_context_id'] as String, () => [])
+        .add(row);
   }
 
   final result = <String, AgentContext>{};
@@ -72,8 +79,12 @@ Future<Map<String, AgentContext>> loadAgentContextFromSupabase(
       provenance: _provenanceFromDb(row['provenance'] as String),
       disagreementDetected: row['disagreement_detected'] as bool? ?? false,
       disagreementSummary: row['disagreement_summary'] as String?,
-      activities: (activitiesByContextId[contextId] ?? const []).map(_activityFromRow).toList(),
-      evidence: (evidenceByContextId[contextId] ?? const []).map(_evidenceFromRow).toList(),
+      activities: (activitiesByContextId[contextId] ?? const [])
+          .map(_activityFromRow)
+          .toList(),
+      evidence: (evidenceByContextId[contextId] ?? const [])
+          .map(_evidenceFromRow)
+          .toList(),
     );
   }
   return result;

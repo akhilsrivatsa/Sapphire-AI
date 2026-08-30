@@ -1,5 +1,5 @@
-// Injects a floating "Review in DiffState" button on GitHub PR pages,
-// linking out to the DiffState app for that PR. No other logic lives
+// Injects a floating "Review in SapphireAI" button on GitHub PR pages,
+// linking out to the SapphireAI app for that PR. No other logic lives
 // here — no auth, no data fetching, just detecting a PR page and
 // building a link.
 (function () {
@@ -22,7 +22,7 @@
     const button = document.createElement('a');
     button.id = 'diffstate-launch-button';
     button.className = 'diffstate-launch-button';
-    button.textContent = 'Review in DiffState';
+    button.textContent = 'Review in SapphireAI';
     const params = new URLSearchParams({ owner: pr.owner, repo: pr.repo, pr: pr.number });
     button.href = `${APP_URL}/?${params.toString()}`;
     button.target = '_blank';

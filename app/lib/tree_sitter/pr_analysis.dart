@@ -77,7 +77,9 @@ Future<Map<String, SectionCodeContext>> analyzeChangedFiles(
           : null;
       results[chunk.stableId] = SectionCodeContext(kind: enclosing?.kind);
       if (enclosing != null) {
-        stableIdsByDefinedName.putIfAbsent(enclosing.name, () => {}).add(chunk.stableId);
+        stableIdsByDefinedName
+            .putIfAbsent(enclosing.name, () => {})
+            .add(chunk.stableId);
       }
     }
   }
