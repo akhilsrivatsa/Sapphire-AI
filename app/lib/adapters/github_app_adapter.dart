@@ -34,6 +34,14 @@ class GitHubAppAdapter implements CodeHostAdapter {
     }
 
     final files = (response.data['files'] as List).cast<Map<String, dynamic>>();
-    return files.map((f) => ChangedFile(path: f['path'] as String, diffText: f['diffText'] as String?)).toList();
+    return files
+        .map(
+          (f) => ChangedFile(
+            path: f['path'] as String,
+            diffText: f['diffText'] as String?,
+            rawContent: f['rawContent'] as String?,
+          ),
+        )
+        .toList();
   }
 }

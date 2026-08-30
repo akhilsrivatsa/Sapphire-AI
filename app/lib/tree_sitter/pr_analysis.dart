@@ -45,13 +45,13 @@ Future<Map<String, SectionCodeContext>> analyzeChangedFiles(
     }
 
     final grammarUrl = grammarUrlForFile(file.path);
-    final rawContentUrl = file.rawContentUrl;
-    if (grammarUrl == null || rawContentUrl == null) continue;
+    if (grammarUrl == null) continue;
 
     List<CodeDefinition> definitions;
     try {
+      final sourceText = await resolveRawContent(file);
+      if (sourceText == null) continue;
       final language = await TreeSitterLanguage.load(grammarUrl);
-      final sourceText = await fetchRawContent(rawContentUrl);
       final root = language.parse(sourceText);
       if (root == null) continue;
       definitions = findDefinitions(root);
