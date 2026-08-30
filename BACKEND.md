@@ -90,10 +90,11 @@ For public repos, straight from the browser, unauthenticated:
 
 ## Phase 11 (AI context capture) — current split
 
-The frontend contract and UI (phase 11A) are done — see `docs/changes/0010-agent-context-ui.md` and `frontend.md`'s "Agent context contract". It deliberately needs **no backend work** to demo: a `.diffstate/agent-context.json` file committed alongside the code is the whole transport for now. What's still genuinely open, backend-side, if/when this goes further:
-- A real `ai_contexts` table + migration (schema not designed).
+The frontend contract and UI (phase 11A, PR #10) are done — see `docs/changes/0010-agent-context-ui.md` and `frontend.md`'s "Agent context contract". A capture tool (phase 11B, `capture/`, see `docs/changes/0011-agent-context-capture-cli.md`) now produces real `.diffstate/agent-context.json` manifests from a real Claude Code session transcript — provenance and disagreement are computed from a real diff against the file's current content, not guessed. Both phases deliberately need **no backend work** to run: the sidecar file committed alongside the code is the whole transport. What's still genuinely open, backend-side, if this goes further:
+- A real `ai_contexts` table + migration (schema not designed) — only needed once there's a reason for durable server-side storage beyond the sidecar file.
 - Some way for a *modified* private-repo file's manifest to be validated with trusted content (same underlying gap as `github-app-pr-files` above).
-- Any durable ingestion path (a capture tool, an editor extension, something else) — not decided; the sidecar-file approach means none of this is blocking today.
+- `capture/` only supports Claude Code right now, and only within one repo checkout at a time — no server-side ingestion, no other agents. The parser/builder split in that package exists specifically so a second agent could be added without a rework, but nothing else is wired up yet.
+- "Code the human never actually looked at" isn't in the manifest schema at all yet — a cross-team schema question (`app/lib/agent_context.dart`), not a backend gap.
 
 ## Not done yet, no frontend dependency on it either
 
