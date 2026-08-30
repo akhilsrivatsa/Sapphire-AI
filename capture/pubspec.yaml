@@ -1,0 +1,14 @@
+name: diffstate_capture
+description: Reads a Claude Code session transcript and writes the .diffstate/agent-context.json manifest the DiffState frontend already knows how to display.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.1
+
+dependencies:
+  path: ^1.9.1
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0
