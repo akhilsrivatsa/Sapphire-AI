@@ -2,7 +2,7 @@ import 'package:supabase/supabase.dart';
 import '../supabase_client.dart';
 import 'code_host.dart';
 
-/// Thrown when the DiffState GitHub App isn't installed on the requested
+/// Thrown when the SapphireAI GitHub App isn't installed on the requested
 /// repo — the caller should prompt to install it via [installUrl], rather
 /// than treat this as a generic failure.
 class GitHubAppNotInstalled implements Exception {
@@ -10,7 +10,7 @@ class GitHubAppNotInstalled implements Exception {
   const GitHubAppNotInstalled(this.installUrl);
 }
 
-/// Fetches PR files through DiffState's GitHub App instead of GitHub's
+/// Fetches PR files through SapphireAI's GitHub App instead of GitHub's
 /// public API directly — this is what makes private repos work. The
 /// App's private key never reaches this code or the browser at all; it
 /// only exists inside the Supabase Edge Function this calls

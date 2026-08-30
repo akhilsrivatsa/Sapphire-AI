@@ -7,7 +7,7 @@ app_dir="$repo_root/app"
 output_dir="$repo_root/.vercel/output"
 
 if ! command -v dart >/dev/null 2>&1; then
-  echo "Dart is required to build the DiffState frontend." >&2
+  echo "Dart is required to build the SapphireAI frontend." >&2
   exit 1
 fi
 
@@ -17,7 +17,7 @@ dart pub global run webdev build --release
 
 rm -rf "$output_dir"
 mkdir -p "$output_dir/static"
-cp build/index.html build/main.dart.js build/styles.css "$output_dir/static/"
+cp build/index.html build/main.dart.js build/styles.css build/favicon.svg "$output_dir/static/"
 
 cat > "$output_dir/config.json" <<'JSON'
 {

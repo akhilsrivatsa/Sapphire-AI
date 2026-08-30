@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:supabase/supabase.dart';
 import 'package:web/web.dart' as web;
 
@@ -27,7 +28,10 @@ Future<void> restoreSession() async {
     if (session == null) {
       web.window.localStorage.removeItem(_sessionStorageKey);
     } else {
-      web.window.localStorage.setItem(_sessionStorageKey, jsonEncode(session.toJson()));
+      web.window.localStorage.setItem(
+        _sessionStorageKey,
+        jsonEncode(session.toJson()),
+      );
     }
   });
 
@@ -48,9 +52,17 @@ Future<void> restoreSession() async {
 /// scopes — this only proves who someone is, it does not grant any
 /// access to their repos.
 Future<void> signInWithGitHub() async {
+  final redirectUri = Uri.base.replace(
+    queryParameters: Map<String, String>.from(Uri.base.queryParameters)
+      ..remove('code')
+      ..remove('error')
+      ..remove('error_code')
+      ..remove('error_description'),
+    fragment: '',
+  );
   final response = await supabase.auth.getOAuthSignInUrl(
     provider: OAuthProvider.github,
-    redirectTo: web.window.location.href,
+    redirectTo: redirectUri.toString(),
   );
   web.window.location.href = response.url;
 }
@@ -93,5 +105,5 @@ void _removeAuthParameters(Uri uri) {
   web.window.history.replaceState(null, '', cleanUrl.toString());
 }
 
-/// Clears the saved DiffState session on this browser.
-Future<void> signOutOfDiffState() => supabase.auth.signOut();
+/// Clears the saved SapphireAI session on this browser.
+Future<void> signOutOfSapphireAI() => supabase.auth.signOut();

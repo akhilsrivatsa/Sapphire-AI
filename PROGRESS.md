@@ -13,7 +13,7 @@
 - Roadmap step 4: jump-to-file nav list, GitHub's existing file order (no custom sort — deferred, see DESIGN.md), position-based anchor ids. Verified against a 2-file test PR.
 - Roadmap step 5: one-click "Quick approve" button on trivial sections, sets status straight to LGTM. Built on its own branch + real PR (#2) instead of committing straight to master — first use of that workflow; also gives more realistic test data than synthetic fixture files going forward. Verified against a genuinely isolated trivial file (multi-commit edits to an existing file merge into one hunk in GitHub's base→head diff, which isn't trivial — learned this while testing).
 - **v0 complete** — all 5 roadmap steps done.
-- `extension/` — roadmap step 6, merged (PR #3). Vanilla JS Manifest V3, floating "Review in DiffState" button on GitHub PR pages, links to the app with owner/repo/pr.
+- `extension/` — roadmap step 6, merged (PR #3). Vanilla JS Manifest V3, floating "Review in SapphireAI" button on GitHub PR pages, links to the app with owner/repo/pr.
 - Roadmap step 7, merged (PR #4): real persistence via Supabase (project created, schema applied) + GitHub sign-in (zero scopes). Review state now lives in the database, tagged to whoever's signed in, instead of browser local storage (`local_storage.dart` deleted). See `docs/changes/0004-supabase-persistence.md` for the full writeup.
 - `docs/changes/` — new convention: a plain-language explainer doc per feature PR, written before asking to merge, so review isn't blind. Recorded in `CLAUDE.md`.
 - **App is deployed and live**: https://diffstate.vercel.app — Vercel project `bharath-raghunaths-projects/diffstate`, deployed from a locally verified Dart release build through Vercel's prebuilt output format. The extension points to this production URL. GitHub Pages is retained only as a blocked legacy path because Pages is disabled for the repository.
@@ -29,6 +29,7 @@
 - Repo: public, https://github.com/akhilsrivatsa/diffstate. Fixture PR: #1 (multiple test files, not meant to be merged). PRs #2–#9 all merged.
 
 ## In flight
+- **SapphireAI rebrand and auth hardening**: new sapphire identity, resilient GitHub OAuth states, owner-only Supabase profiles, a live private-repository PR-feed function, and full Vercel browser verification.
 - **Merge-from-DiffState**: code written (GitHub App adapter method, review-page UI with a confirm step and a "every section reviewed, none Needs changes" gate, a new Supabase Edge Function, a shared JWT/installation-token helper module) but not yet committed to its own branch. Needs two manual steps before it can even be tested: the GitHub App's "Pull requests" permission needs to go from read-only to read & write (and existing installations re-approved), and the Edge Functions need deploying via the Supabase CLI. Not started on those steps yet.
 
 ## Parked (deliberate, not forgotten)

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:js_interop';
 
 import 'package:web/web.dart' as web;
@@ -6,8 +7,10 @@ import 'adapters/code_host.dart';
 import 'adapters/github_adapter.dart';
 import 'adapters/github_app_pull_request_feed.dart';
 import 'auth.dart';
+import 'brand.dart';
 import 'reviewer_identity.dart';
 import 'supabase_client.dart';
+import 'user_profile.dart';
 
 /// Sets an element's HTML content. Duplicated from `review_page.dart`
 /// rather than shared -- see that file for why (`.toJS` interop detail,
@@ -38,7 +41,7 @@ enum _FeedSource {
 
 /// Shows every open pull request in one repo, with a filter to narrow it
 /// down to just what's asking for your review or what you opened --
-/// so opening DiffState doesn't require already having a PR link in hand.
+/// so opening SapphireAI doesn't require already having a PR link in hand.
 ///
 /// The selected repository comes from the URL. Public repositories load
 /// directly from GitHub; private repositories use a separately deployable
@@ -52,6 +55,7 @@ class DashboardPage {
 
   List<PullRequestSummary> _pullRequests = [];
   String? _username;
+  String? _profileWarning;
   _PrFilter _filter = _PrFilter.all;
   _FeedSource _feedSource = _FeedSource.publicGitHub;
 
@@ -82,6 +86,13 @@ class DashboardPage {
     if (supabase.auth.currentSession == null) {
       _renderSignInPrompt();
       return;
+    }
+
+    try {
+      await syncCurrentUserProfile();
+    } catch (error) {
+      _profileWarning = 'Account profile sync is temporarily unavailable.';
+      web.console.warn('SapphireAI profile sync failed: $error'.toJS);
     }
 
     final metadata = supabase.auth.currentUser?.userMetadata;
@@ -127,12 +138,12 @@ class DashboardPage {
     _setHtml(outputElement, '<div class="centered-screen">$innerHtml</div>');
   }
 
-  /// A branded loading state -- spinner under DiffState's mark. Used
+  /// A branded loading state -- spinner under SapphireAI's mark. Used
   /// instead of a bare spinner so the page never looks broken/blank while
   /// pull requests are being fetched.
   String _loadingCard() {
     return '<div class="loading-card">'
-        '<span class="brand-mark" aria-hidden="true"></span>'
+        '$sapphireMarkHtml'
         '<div class="spinner"></div>'
         '</div>';
   }
@@ -142,19 +153,20 @@ class DashboardPage {
       outputElement,
       '<div class="centered-screen auth-screen">'
       '<div class="auth-brand">'
-      '<span class="brand-mark" aria-hidden="true"></span>'
-      '<span class="brand-lockup"><strong>DiffState</strong><small>Review workspace</small></span>'
+      '$sapphireMarkHtml'
+      '$sapphireBrandLockupHtml'
       '</div>'
       '<div class="sign-in-card">'
       '<span class="auth-kicker"><i></i>Pull request dashboard</span>'
-      '<h1>Continue to your review queue</h1>'
-      '<p class="auth-intro">Use your GitHub identity to load pull requests assigned to you.</p>'
+      '<h1>Review with your GitHub identity</h1>'
+      '<p class="auth-intro">Sign in or create a SapphireAI account with GitHub. New accounts are provisioned automatically.</p>'
       '<div class="auth-review-target">'
       '<span>Repository</span>'
       '<strong>${_escapeHtml('$owner/$repo')}</strong>'
       '</div>'
       '${_repositoryPickerHtml(compact: true)}'
       '<button id="sign-in-btn">Continue with GitHub</button>'
+      '<p id="auth-error" class="auth-error" role="alert"></p>'
       '<div class="auth-permission-note">'
       '<span class="auth-permission-dot"></span>'
       '<span><strong>Identity only</strong>No repository permissions requested</span>'
@@ -167,10 +179,24 @@ class DashboardPage {
     button.addEventListener(
       'click',
       ((web.Event _) {
-        signInWithGitHub();
+        unawaited(_startGitHubSignIn(button));
       }).toJS,
     );
     _attachRepositoryPicker();
+  }
+
+  Future<void> _startGitHubSignIn(web.HTMLButtonElement button) async {
+    button.disabled = true;
+    button.textContent = 'Connecting to GitHub...';
+    try {
+      await signInWithGitHub();
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = 'Continue with GitHub';
+      outputElement.querySelector('#auth-error')?.textContent =
+          'Could not start GitHub sign-in. Please try again.';
+      web.console.error('SapphireAI sign-in failed: $error'.toJS);
+    }
   }
 
   /// Every pull request matching the currently selected filter, already
@@ -215,6 +241,12 @@ class DashboardPage {
     );
     buffer.writeln('</div>');
     buffer.writeln('</div>');
+
+    if (_profileWarning != null) {
+      buffer.writeln(
+        '<p class="account-warning" role="status">${_escapeHtml(_profileWarning!)}</p>',
+      );
+    }
 
     buffer.writeln(_repositoryPickerHtml());
 
@@ -278,7 +310,7 @@ class DashboardPage {
     buffer.writeln(_repositoryPickerHtml());
     final heading = installUrl == null
         ? 'Repository queue is not connected'
-        : 'Install DiffState for this repository';
+        : 'Install SapphireAI for this repository';
     final detail = installUrl == null
         ? 'GitHub\'s public API cannot access this repository. If it is private, individual pull request links can still work through the existing GitHub App, and this queue will activate when the private PR feed endpoint is deployed.'
         : 'The private pull request queue needs GitHub App access to this repository.';
@@ -302,10 +334,8 @@ class DashboardPage {
   void _writeDashboardHeader(StringBuffer buffer, ReviewerIdentity identity) {
     buffer.writeln('<div class="dashboard-header">');
     buffer.writeln('<div class="dashboard-brand">');
-    buffer.writeln('<span class="brand-mark" aria-hidden="true"></span>');
-    buffer.writeln(
-      '<span class="brand-lockup"><strong>DiffState</strong><small>Review workspace</small></span>',
-    );
+    buffer.writeln(sapphireMarkHtml);
+    buffer.writeln(sapphireBrandLockupHtml);
     buffer.writeln('</div>');
     buffer.writeln('<div class="dashboard-account">');
     buffer.writeln('<span>Reviewer</span>');
@@ -389,7 +419,7 @@ class DashboardPage {
     button.addEventListener(
       'click',
       ((web.Event _) {
-        signOutOfDiffState().then((_) {
+        signOutOfSapphireAI().then((_) {
           _renderSignInPrompt();
         });
       }).toJS,
