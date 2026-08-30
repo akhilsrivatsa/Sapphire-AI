@@ -122,19 +122,51 @@ void main() {
     });
   });
 
-  group('plausiblyReferences', () {
-    test('matches a whole-word occurrence of the name', () {
-      expect(plausiblyReferences('return calculateTotal(items);', 'calculateTotal'), isTrue);
+  group('findCallReferences', () {
+    test('finds both the callee and an argument inside a call expression', () {
+      final call = SyntaxNode(
+        type: 'call_expression',
+        text: 'calculateTotal(items)',
+        startLine: 10,
+        endLine: 10,
+        children: [_leaf('identifier', 'calculateTotal', 10), _leaf('identifier', 'items', 10)],
+      );
+      final root = SyntaxNode(type: 'program', text: '', startLine: 0, endLine: 10, children: [call]);
+
+      final refs = findCallReferences(root);
+
+      expect(refs.map((r) => r.name), containsAll(['calculateTotal', 'items']));
+      expect(refs.every((r) => r.line == 10), isTrue);
     });
 
-    test('does not match a name that only appears as part of a longer identifier', () {
-      // "total" should not "find" a reference inside "calculateTotal" --
-      // otherwise short/common names would produce false relationships.
-      expect(plausiblyReferences('return calculateTotal(items);', 'total'), isFalse);
+    test('ignores an identifier that only appears outside any call/invocation node', () {
+      // A plain binary expression like "a + b" shouldn't count as a
+      // reference site -- only names actually used inside a call.
+      final binary = SyntaxNode(
+        type: 'binary_expression',
+        text: 'a + b',
+        startLine: 3,
+        endLine: 3,
+        children: [_leaf('identifier', 'a', 3), _leaf('identifier', 'b', 3)],
+      );
+      final root = SyntaxNode(type: 'program', text: '', startLine: 0, endLine: 3, children: [binary]);
+
+      expect(findCallReferences(root), isEmpty);
     });
 
-    test('does not match when the name is absent entirely', () {
-      expect(plausiblyReferences('return other(items);', 'calculateTotal'), isFalse);
+    test('finds a method invocation node by a differently-named node type', () {
+      // Different grammars name this differently ("call_expression" vs.
+      // "method_invocation") -- the substring match should catch both.
+      final invocation = SyntaxNode(
+        type: 'method_invocation',
+        text: 'save()',
+        startLine: 7,
+        endLine: 7,
+        children: [_leaf('identifier', 'save', 7)],
+      );
+      final root = SyntaxNode(type: 'program', text: '', startLine: 0, endLine: 7, children: [invocation]);
+
+      expect(findCallReferences(root).map((r) => r.name), contains('save'));
     });
   });
 }

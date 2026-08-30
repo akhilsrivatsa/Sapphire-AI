@@ -75,14 +75,41 @@ CodeDefinition? enclosingDefinition(List<CodeDefinition> definitions, int line) 
   return best;
 }
 
-/// Whether [text] plausibly references [definitionName] — a crude
-/// word-boundary substring check, not real call-site resolution (that
-/// would need per-language knowledge of what a "call" node looks like).
-/// Used to guess at within-diff relationships: "does this other section
-/// mention the thing defined here." Good enough for a suggestion that
-/// only affects ordering/labeling, not for anything that needs to be
-/// exactly right.
-bool plausiblyReferences(String text, String definitionName) {
-  final pattern = RegExp(r'\b' + RegExp.escape(definitionName) + r'\b');
-  return pattern.hasMatch(text);
+/// One real place in the code where a name is used, as opposed to
+/// defined — found inside an actual call/invocation expression, not
+/// just anywhere the name's text happens to appear (a comment, a string,
+/// an unrelated identifier that shares a substring).
+class CodeReference {
+  final String name;
+  final int line;
+
+  CodeReference({required this.name, required this.line});
+}
+
+/// Finds every name used inside a real call or invocation expression —
+/// both whatever's being called and whatever's passed to it. Used to
+/// link a diff section that changes a definition to another section
+/// that actually calls it or passes it somewhere, using the file's real
+/// parsed structure instead of guessing from raw diff text (which only
+/// has the changed lines and a few lines of context, and can't tell "the
+/// name's text appears here" apart from "this code actually uses the
+/// thing").
+///
+/// Loosely scoped by node-type substring ("call", "invocation"), same
+/// reasoning as [_kindByTypeSubstring] — not exact per-language node
+/// knowledge, just consistent enough across grammars to be useful. Can
+/// double-count a name in nested calls (`foo(bar())` walks `bar`'s
+/// identifier as part of both the inner and outer call) — harmless here,
+/// since results only ever feed a set of related section ids.
+List<CodeReference> findCallReferences(SyntaxNode root) {
+  final references = <CodeReference>[];
+  for (final node in root.walk()) {
+    if (!node.type.contains('call') && !node.type.contains('invocation')) continue;
+    for (final descendant in node.walk()) {
+      if (descendant.type.contains('identifier')) {
+        references.add(CodeReference(name: descendant.text, line: descendant.startLine));
+      }
+    }
+  }
+  return references;
 }
