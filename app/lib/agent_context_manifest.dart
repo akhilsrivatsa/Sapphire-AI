@@ -77,33 +77,36 @@ Map<String, AgentContext> parseAgentContextManifest(
   for (final rawEntry in _requiredList(root, 'sections')) {
     final entry = _asMap(rawEntry, 'section');
     final filePath = _requiredString(entry, 'filePath');
-    final chunks = chunksByFilePath[filePath] ?? const <DiffChunk>[];
-    if (chunks.isEmpty) {
-      throw FormatException('No changed section found for $filePath.');
-    }
-
     final startLine = _optionalInt(entry, 'startLine');
-    final DiffChunk chunk;
-    if (startLine == null) {
-      if (chunks.length != 1) {
-        throw FormatException(
-          '$filePath has multiple diff sections; startLine is required.',
-        );
-      }
-      chunk = chunks.single;
-    } else {
-      chunk = chunks.firstWhere(
-        (candidate) =>
-            candidate.startLine <= startLine && candidate.endLine >= startLine,
-        orElse: () => throw FormatException(
-          'No changed section in $filePath contains line $startLine.',
-        ),
-      );
-    }
-
+    final chunk = matchDiffChunk(filePath, startLine, chunksByFilePath);
     result[chunk.stableId] = _parseContext(entry);
   }
   return result;
+}
+
+/// Finds the diff chunk one captured-context entry belongs to, given the
+/// file it's for and (when a file has more than one changed section) the
+/// line it starts at. Shared by every source of agent context (the git
+/// sidecar manifest, and Supabase-backed storage) so "which section does
+/// this belong to" means exactly the same thing regardless of where the
+/// data came from.
+DiffChunk matchDiffChunk(String filePath, int? startLine, Map<String, List<DiffChunk>> chunksByFilePath) {
+  final chunks = chunksByFilePath[filePath] ?? const <DiffChunk>[];
+  if (chunks.isEmpty) {
+    throw FormatException('No changed section found for $filePath.');
+  }
+
+  if (startLine == null) {
+    if (chunks.length != 1) {
+      throw FormatException('$filePath has multiple diff sections; startLine is required.');
+    }
+    return chunks.single;
+  }
+
+  return chunks.firstWhere(
+    (candidate) => candidate.startLine <= startLine && candidate.endLine >= startLine,
+    orElse: () => throw FormatException('No changed section in $filePath contains line $startLine.'),
+  );
 }
 
 AgentContext _parseContext(Map<String, dynamic> entry) {
