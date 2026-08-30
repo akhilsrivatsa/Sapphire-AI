@@ -58,6 +58,13 @@ class ReviewPage {
   final Set<String> _collapsedGroups = {};
 
   AgentContextFilter _agentContextFilter = AgentContextFilter.all;
+
+  /// Which kind of code to narrow the queue to (from tree-sitter
+  /// classification -- `function` / `class` / `variable`), or null for
+  /// "every kind". Applies together with [_agentContextFilter], not
+  /// instead of it -- both are independent facets of the same list.
+  String? _codeKindFilter;
+
   String? _openAgentContextSectionId;
   String? _accountError;
   int _activeFileIndex = 0;
@@ -346,6 +353,7 @@ class ReviewPage {
             _agentContextFilter,
           ),
         )
+        .where((section) => _codeKindFilter == null || section.codeKind == _codeKindFilter)
         .toList();
     final allFilePaths = _filePathsFor(_sections);
     final visibleFilePaths = _filePathsFor(visibleSections);
@@ -416,8 +424,8 @@ class ReviewPage {
         '<div class="empty-filter-state">'
         '<div class="empty-filter-mark"></div>'
         '<h2>No matching changes</h2>'
-        '<p>Try another agent context filter to continue reviewing this PR.</p>'
-        '<button class="clear-filter-btn" data-filter="all">Show all changes</button>'
+        '<p>Try another filter to continue reviewing this PR.</p>'
+        '<button class="clear-filter-btn" data-filter="all" data-kind-filter="all">Show all changes</button>'
         '</div>',
       );
     }
@@ -573,6 +581,21 @@ class ReviewPage {
         buffer.writeln(
           '<button class="context-filter${selected ? ' context-filter-active' : ''}" '
           'data-filter="${filter.value}" aria-pressed="$selected">${filter.label}</button>',
+        );
+      }
+      buffer.writeln('</div>');
+    }
+    if (_sections.any((s) => s.codeKind != null)) {
+      buffer.writeln(
+        '<div class="context-filters" role="group" aria-label="Filter by code kind">',
+      );
+      const kindLabels = {null: 'All kinds', 'function': 'Functions', 'class': 'Classes', 'variable': 'Variables'};
+      for (final kind in const [null, 'function', 'class', 'variable']) {
+        final selected = kind == _codeKindFilter;
+        final label = kindLabels[kind]!;
+        buffer.writeln(
+          '<button class="context-filter${selected ? ' context-filter-active' : ''}" '
+          'data-kind-filter="${kind ?? 'all'}" aria-pressed="$selected">$label</button>',
         );
       }
       buffer.writeln('</div>');
@@ -988,16 +1011,40 @@ class ReviewPage {
           _agentContextFilter = AgentContextFilterDetails.fromValue(
             filterValue,
           );
-          if (_openAgentContextSectionId != null) {
-            final openContext =
-                _agentContextBySectionId[_openAgentContextSectionId!];
-            if (!matchesAgentContextFilter(openContext, _agentContextFilter)) {
-              _openAgentContextSectionId = null;
-            }
-          }
+          _closeOpenDrawerIfNowFiltered();
           _render();
         }).toJS,
       );
+    }
+
+    final kindFilterButtons = outputElement.querySelectorAll('button[data-kind-filter]');
+    for (var i = 0; i < kindFilterButtons.length; i++) {
+      final button = kindFilterButtons.item(i) as web.HTMLButtonElement;
+      final kindValue = button.getAttribute('data-kind-filter')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          _codeKindFilter = kindValue == 'all' ? null : kindValue;
+          _closeOpenDrawerIfNowFiltered();
+          _render();
+        }).toJS,
+      );
+    }
+  }
+
+  /// Closes the open agent-context drawer if the section it belongs to
+  /// no longer matches the current filters -- otherwise a drawer could
+  /// stay open for a section that just disappeared from the visible list.
+  void _closeOpenDrawerIfNowFiltered() {
+    final openSectionId = _openAgentContextSectionId;
+    if (openSectionId == null) return;
+    final openSection = _sections.firstWhere((s) => s.id == openSectionId);
+    final openContext = _agentContextBySectionId[openSectionId];
+    final stillMatches =
+        matchesAgentContextFilter(openContext, _agentContextFilter) &&
+        (_codeKindFilter == null || openSection.codeKind == _codeKindFilter);
+    if (!stillMatches) {
+      _openAgentContextSectionId = null;
     }
   }
 
