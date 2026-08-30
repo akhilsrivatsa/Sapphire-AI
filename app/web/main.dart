@@ -4,7 +4,10 @@ import 'package:diffstate/demo_review.dart';
 import 'package:diffstate/repository_target.dart';
 import 'package:diffstate/review_page.dart';
 
-const _defaultRepository = RepositoryTarget(owner: 'dart-lang', repo: 'http');
+const _defaultRepository = RepositoryTarget(
+  owner: 'akhilsrivatsa',
+  repo: 'diffstate',
+);
 
 void main() {
   final outputElement =
