@@ -27,6 +27,9 @@ app-facing profile record.
   connection state instead of a raw exception page.
 - Corrected the Supabase production Site URL while retaining the existing
   Vercel redirect allowlist.
+- Replaced the legacy DiffState GitHub OAuth App credentials in Supabase with
+  the dedicated SapphireAI OAuth App. The client secret remains external to
+  the repository.
 
 ## Data and privacy boundaries
 
@@ -45,9 +48,10 @@ app-facing profile record.
 - `dart pub global run webdev build --release`
 - Desktop and 390 px browser QA of the sign-in screen
 - Live GitHub OAuth callback in an authenticated browser
+- GitHub authorization screen verified as `Authorize SapphireAI`
 - Clean callback URI tests for the root and a specific PR route
 - Live private queue verification against `akhilsrivatsa/diffstate`, returning
-  the actual open PR #1 through the deployed GitHub App function
+  the actual open PRs #13 and #1 through the deployed GitHub App function
 - Production deployment `dpl_FXHyfWBovkrocomGBRfFhnRGoSSt` is ready and
   aliased to `https://diffstate.vercel.app`
 - Supabase security advisors: no table/RLS findings; the project reports only

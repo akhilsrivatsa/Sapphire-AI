@@ -256,7 +256,9 @@ a deployment and verify the production URL against a real private and public PR.
 Supabase Auth URL Configuration must use `https://diffstate.vercel.app` as the
 Site URL and allow `https://diffstate.vercel.app/**`. Local development should
 also allow `http://127.0.0.1:*/**` and `http://localhost:*/**`. The GitHub OAuth
-App callback remains `https://vtndflbwyjhpxdmuxzlb.supabase.co/auth/v1/callback`.
+provider must use the dedicated OAuth App named `SapphireAI`; its callback is
+`https://vtndflbwyjhpxdmuxzlb.supabase.co/auth/v1/callback`. Keep the client
+secret in GitHub and Supabase only, never in the repository or frontend build.
 
 Database and Edge Function deployment is separate from Vercel:
 
