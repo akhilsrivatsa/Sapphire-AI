@@ -14,6 +14,7 @@ import 'brand.dart';
 import 'demo_review.dart';
 import 'diff.dart';
 import 'models.dart';
+import 'navigation_routes.dart';
 import 'persistence.dart';
 import 'reviewer_identity.dart';
 import 'supabase_client.dart';
@@ -90,7 +91,7 @@ class ReviewPage {
   /// shows a sign-in prompt or loads the PR, builds the section list, and
   /// renders the page.
   Future<void> load() async {
-    _renderCentered('<div class="spinner"></div>');
+    _renderLoading('Preparing review');
 
     if (persistReviewState) {
       try {
@@ -116,9 +117,7 @@ class ReviewPage {
       }
     }
 
-    _renderCentered(
-      '<div class="spinner"></div><p>Loading ${_escapeHtml('$owner/$repo')} #$prNumber…</p>',
-    );
+    _renderLoading('Loading changed files');
 
     List<ChangedFile> files;
     try {
@@ -274,6 +273,50 @@ class ReviewPage {
     _setHtml(outputElement, '<div class="centered-screen">$innerHtml</div>');
   }
 
+  String get _queueUrl => dashboardRoute(
+    current: Uri.base,
+    owner: owner,
+    repo: repo,
+    previewMode: !persistReviewState,
+  ).toString();
+
+  String get _queueLink =>
+      '<a class="sidebar-queue-link" href="${_escapeHtml(_queueUrl)}">'
+      '<span aria-hidden="true">&larr;</span>Back to queue</a>';
+
+  /// Keeps the final review layout stable while authentication and PR data
+  /// load, avoiding a full-screen spinner flash before the sidebar appears.
+  void _renderLoading(String status) {
+    final previewBadge = persistReviewState
+        ? ''
+        : '<span class="preview-mode-badge">Preview</span>';
+    _setHtml(
+      outputElement,
+      '<div class="app-shell review-loading-shell">'
+      '<aside class="sidebar">'
+      '<div class="sidebar-brand">$sapphireMarkHtml$sapphireBrandLockupHtml$previewBadge</div>'
+      '$_queueLink'
+      '<div class="sidebar-pr">'
+      '<span class="pr-overline">Pull request</span>'
+      '<div class="pr-identity">'
+      '<div class="pr-repo">${_escapeHtml('$owner/$repo')}</div>'
+      '<div class="pr-number">#$prNumber</div>'
+      '</div>'
+      '</div>'
+      '</aside>'
+      '<main class="review-loading-main">'
+      '<div class="review-loading-content" role="status" aria-live="polite">'
+      '<span class="review-eyebrow">Pull request review</span>'
+      '<div class="review-loading-status"><div class="spinner"></div>'
+      '<strong>${_escapeHtml(status)}</strong></div>'
+      '<div class="review-loading-line review-loading-line-wide"></div>'
+      '<div class="review-loading-line"></div>'
+      '</div>'
+      '</main>'
+      '</div>',
+    );
+  }
+
   /// Shows either the hosted sign-in flow or a safe local preview option.
   void _renderSignInPrompt() {
     final isLocal =
@@ -399,6 +442,7 @@ class ReviewPage {
     buffer.writeln(sapphireBrandLockupHtml);
     buffer.writeln(previewBadge);
     buffer.writeln('</div>');
+    buffer.writeln(_queueLink);
     buffer.writeln('<div class="sidebar-pr">');
     buffer.writeln('<span class="pr-overline">Pull request</span>');
     buffer.writeln('<div class="pr-identity">');

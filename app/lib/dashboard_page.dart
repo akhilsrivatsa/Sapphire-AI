@@ -8,6 +8,7 @@ import 'adapters/github_adapter.dart';
 import 'adapters/github_app_pull_request_feed.dart';
 import 'auth.dart';
 import 'brand.dart';
+import 'navigation_routes.dart';
 import 'reviewer_identity.dart';
 import 'supabase_client.dart';
 import 'user_profile.dart';
@@ -52,6 +53,7 @@ class DashboardPage {
   final web.HTMLElement outputElement;
   final PullRequestFeed publicFeed;
   final PullRequestFeed privateFeed;
+  final bool previewMode;
 
   List<PullRequestSummary> _pullRequests = [];
   String? _username;
@@ -63,6 +65,7 @@ class DashboardPage {
     required this.owner,
     required this.repo,
     required this.outputElement,
+    this.previewMode = false,
     PullRequestFeed? publicFeed,
     PullRequestFeed? privateFeed,
   }) : publicFeed = publicFeed ?? GitHubAdapter(),
@@ -73,36 +76,39 @@ class DashboardPage {
   Future<void> load() async {
     _renderCentered(_loadingCard());
 
-    try {
-      await restoreSession();
-      await handleAuthRedirect();
-    } catch (e) {
-      _renderCentered(
-        '<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>',
-      );
-      return;
-    }
+    if (!previewMode) {
+      try {
+        await restoreSession();
+        await handleAuthRedirect();
+      } catch (e) {
+        _renderCentered(
+          '<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>',
+        );
+        return;
+      }
 
-    if (supabase.auth.currentSession == null) {
-      _renderSignInPrompt();
-      return;
-    }
+      if (supabase.auth.currentSession == null) {
+        _renderSignInPrompt();
+        return;
+      }
 
-    try {
-      await syncCurrentUserProfile();
-    } catch (error) {
-      _profileWarning = 'Account profile sync is temporarily unavailable.';
-      web.console.warn('SapphireAI profile sync failed: $error'.toJS);
-    }
+      try {
+        await syncCurrentUserProfile();
+      } catch (error) {
+        _profileWarning = 'Account profile sync is temporarily unavailable.';
+        web.console.warn('SapphireAI profile sync failed: $error'.toJS);
+      }
 
-    final metadata = supabase.auth.currentUser?.userMetadata;
-    _username =
-        (metadata?['user_name'] ?? metadata?['preferred_username']) as String?;
-    if (_username == null) {
-      _renderCentered(
-        '<p class="error">Could not read your GitHub username from sign-in. Try signing in again.</p>',
-      );
-      return;
+      final metadata = supabase.auth.currentUser?.userMetadata;
+      _username =
+          (metadata?['user_name'] ?? metadata?['preferred_username'])
+              as String?;
+      if (_username == null) {
+        _renderCentered(
+          '<p class="error">Could not read your GitHub username from sign-in. Try signing in again.</p>',
+        );
+        return;
+      }
     }
 
     try {
@@ -218,11 +224,13 @@ class DashboardPage {
   }
 
   void _render() {
-    final user = supabase.auth.currentUser!;
-    final identity = ReviewerIdentity.fromMetadata(
-      metadata: user.userMetadata,
-      email: user.email,
-    );
+    final user = supabase.auth.currentUser;
+    final identity = user == null
+        ? null
+        : ReviewerIdentity.fromMetadata(
+            metadata: user.userMetadata,
+            email: user.email,
+          );
     final buffer = StringBuffer();
     buffer.writeln('<div class="dashboard-shell">');
     _writeDashboardHeader(buffer, identity);
@@ -250,14 +258,16 @@ class DashboardPage {
 
     buffer.writeln(_repositoryPickerHtml());
 
-    buffer.writeln('<div class="dashboard-filters">');
-    for (final filter in _PrFilter.values) {
-      final activeClass = filter == _filter ? 'dashboard-filter-active' : '';
-      buffer.writeln(
-        '<button class="dashboard-filter $activeClass" data-filter="${filter.name}">${filter.label}</button>',
-      );
+    if (!previewMode) {
+      buffer.writeln('<div class="dashboard-filters">');
+      for (final filter in _PrFilter.values) {
+        final activeClass = filter == _filter ? 'dashboard-filter-active' : '';
+        buffer.writeln(
+          '<button class="dashboard-filter $activeClass" data-filter="${filter.name}">${filter.label}</button>',
+        );
+      }
+      buffer.writeln('</div>');
     }
-    buffer.writeln('</div>');
 
     final visible = _visiblePullRequests;
     if (visible.isEmpty) {
@@ -267,9 +277,15 @@ class DashboardPage {
     } else {
       buffer.writeln('<div class="pr-list">');
       for (final pr in visible) {
+        final target = reviewRoute(
+          current: Uri.base,
+          owner: owner,
+          repo: repo,
+          prNumber: pr.number,
+          previewMode: previewMode,
+        );
         buffer.writeln(
-          '<a class="pr-list-item" href="?owner=${Uri.encodeComponent(owner)}'
-          '&repo=${Uri.encodeComponent(repo)}&pr=${pr.number}">'
+          '<a class="pr-list-item" href="${_escapeHtml(target.toString())}">'
           '<span class="pr-list-number">#${pr.number}</span>'
           '<span class="pr-list-title">${_escapeHtml(pr.title)}</span>'
           '<span class="pr-list-updated">${_timeAgo(pr.updatedAt)}</span>'
@@ -287,11 +303,13 @@ class DashboardPage {
   }
 
   void _renderPrivateFeedUnavailable({String? installUrl}) {
-    final user = supabase.auth.currentUser!;
-    final identity = ReviewerIdentity.fromMetadata(
-      metadata: user.userMetadata,
-      email: user.email,
-    );
+    final user = supabase.auth.currentUser;
+    final identity = user == null
+        ? null
+        : ReviewerIdentity.fromMetadata(
+            metadata: user.userMetadata,
+            email: user.email,
+          );
     final buffer = StringBuffer('<div class="dashboard-shell">');
     _writeDashboardHeader(buffer, identity);
     buffer.writeln('<div class="dashboard-heading">');
@@ -331,18 +349,23 @@ class DashboardPage {
     _attachSignOutListener();
   }
 
-  void _writeDashboardHeader(StringBuffer buffer, ReviewerIdentity identity) {
+  void _writeDashboardHeader(StringBuffer buffer, ReviewerIdentity? identity) {
     buffer.writeln('<div class="dashboard-header">');
     buffer.writeln('<div class="dashboard-brand">');
     buffer.writeln(sapphireMarkHtml);
     buffer.writeln(sapphireBrandLockupHtml);
     buffer.writeln('</div>');
     buffer.writeln('<div class="dashboard-account">');
-    buffer.writeln('<span>Reviewer</span>');
-    buffer.writeln('<strong>${_escapeHtml(identity.displayName)}</strong>');
-    buffer.writeln(
-      '<button id="dashboard-sign-out" aria-label="Sign out ${_escapeHtml(identity.displayName)}">Sign out</button>',
-    );
+    if (identity == null) {
+      buffer.writeln('<span>Mode</span>');
+      buffer.writeln('<strong>Local preview</strong>');
+    } else {
+      buffer.writeln('<span>Reviewer</span>');
+      buffer.writeln('<strong>${_escapeHtml(identity.displayName)}</strong>');
+      buffer.writeln(
+        '<button id="dashboard-sign-out" aria-label="Sign out ${_escapeHtml(identity.displayName)}">Sign out</button>',
+      );
+    }
     buffer.writeln('</div></div>');
   }
 
@@ -378,9 +401,11 @@ class DashboardPage {
           error.textContent = 'Use owner/repository.';
           return;
         }
-        final target = Uri(
-          path: Uri.base.path,
-          queryParameters: {'owner': parts[0], 'repo': parts[1]},
+        final target = dashboardRoute(
+          current: Uri.base,
+          owner: parts[0],
+          repo: parts[1],
+          previewMode: previewMode,
         );
         web.window.location.href = target.toString();
       }).toJS,

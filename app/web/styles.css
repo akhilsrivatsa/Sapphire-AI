@@ -217,6 +217,33 @@ summary:focus-visible {
   border-bottom: 1px solid var(--sidebar-line);
 }
 
+.sidebar-queue-link {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+  border-bottom: 1px solid var(--sidebar-line);
+  color: #9ca69f;
+  font-size: 10px;
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.sidebar-queue-link span {
+  color: #68c7ff;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.sidebar-queue-link:hover {
+  background: #191e1a;
+  color: #ffffff;
+}
+
 .pr-overline,
 .file-nav-group-label,
 .agent-summary-heading,
@@ -1415,6 +1442,51 @@ pre.diff div {
   margin: 0;
 }
 
+.review-loading-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 34px 44px;
+}
+
+.review-loading-content {
+  width: min(100%, 720px);
+}
+
+.review-loading-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 6px 0 28px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.review-loading-status .spinner {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  margin: 0;
+}
+
+.review-loading-status strong {
+  font-size: 14px;
+}
+
+.review-loading-line {
+  width: 58%;
+  height: 8px;
+  margin-top: 11px;
+  border-radius: 2px;
+  background: #e2e6e1;
+}
+
+.review-loading-line-wide {
+  width: 86%;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -2033,6 +2105,20 @@ pre.diff div {
 
   .sidebar-pr {
     padding: 10px 14px;
+  }
+
+  .sidebar-queue-link {
+    min-height: 34px;
+    padding: 7px 14px;
+  }
+
+  .review-loading-shell .sidebar {
+    max-height: none;
+  }
+
+  .review-loading-main {
+    min-height: 420px;
+    padding: 28px 20px;
   }
 
   .pr-progress-bar {
