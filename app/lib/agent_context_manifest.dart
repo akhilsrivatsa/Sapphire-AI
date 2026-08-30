@@ -18,19 +18,18 @@ Future<Map<String, AgentContext>> loadAgentContextManifest(
   if (manifestFiles.isEmpty) return {};
 
   final manifestFile = manifestFiles.first;
-  final rawContentUrl = manifestFile.rawContentUrl;
-  final source = rawContentUrl != null
-      ? await fetchRawContent(rawContentUrl)
-      : materializeAddedFileFromPatch(manifestFile.diffText);
+  final rawContent = await resolveRawContent(manifestFile);
+  final source = rawContent ?? materializeAddedFileFromPatch(manifestFile.diffText);
   return parseAgentContextManifest(source, chunksByFilePath);
 }
 
 /// Reconstructs a complete newly added file from GitHub's unified diff.
 ///
-/// Private-PR file metadata currently arrives through the GitHub App without
-/// a raw-content URL. A new manifest is still complete in its patch, so it can
-/// be read without expanding the backend contract. Modified, deleted, or
-/// truncated patches are rejected because they are not authoritative content.
+/// Only reached when neither path could provide real content (e.g. the
+/// private-repo Edge Function failed to fetch this specific file). A new
+/// manifest is still complete in its patch, so it can be read even then.
+/// Modified, deleted, or truncated patches are rejected because they are
+/// not authoritative content.
 String materializeAddedFileFromPatch(String? patch) {
   if (patch == null || patch.isEmpty) {
     throw const FormatException(

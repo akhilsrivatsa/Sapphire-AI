@@ -16,9 +16,21 @@ class ChangedFile {
   /// available through this path," not "the file has no content." Used
   /// for real code parsing (tree-sitter), which needs actual source, not
   /// just a diff snippet with a few lines of context.
+  ///
+  /// Only ever set by the public (unauthenticated) path -- GitHub hands
+  /// back a plain URL a browser can fetch directly. The private-repo path
+  /// can't do this: its access token can't safely reach the browser, so
+  /// it has to fetch content itself and return it inline via
+  /// [rawContent] instead.
   final String? rawContentUrl;
 
-  ChangedFile({required this.path, this.diffText, this.rawContentUrl});
+  /// This file's full content (at the PR's head commit), already
+  /// fetched -- set only by the private-repo path, for the reason above.
+  /// Null means "not available this way," same meaning as a null
+  /// [rawContentUrl].
+  final String? rawContent;
+
+  ChangedFile({required this.path, this.diffText, this.rawContentUrl, this.rawContent});
 }
 
 /// Just enough about one pull/merge request to list it and link to it --
@@ -80,6 +92,18 @@ Future<String> fetchRawContent(String rawContentUrl) async {
     throw Exception('Failed to fetch file content: ${res.statusCode}');
   }
   return res.body;
+}
+
+/// Gets a changed file's full content regardless of which path provided
+/// it -- already-fetched inline content (the private-repo path) is
+/// returned as-is; a URL (the public path) is fetched. Null if neither
+/// is available. The one place callers (tree-sitter analysis, the agent
+/// context manifest) need to check to get real source text, without each
+/// needing to know which adapter fetched the file.
+Future<String?> resolveRawContent(ChangedFile file) {
+  if (file.rawContent != null) return Future.value(file.rawContent);
+  if (file.rawContentUrl != null) return fetchRawContent(file.rawContentUrl!);
+  return Future.value(null);
 }
 
 /// Thrown when a repo/PR can't be found through a given fetch path —

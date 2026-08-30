@@ -46,6 +46,7 @@ class GitHubAppAdapter implements CodeHostAdapter {
           (f) => ChangedFile(
             path: f['path'] as String,
             diffText: f['diffText'] as String?,
+            rawContent: f['rawContent'] as String?,
           ),
         )
         .toList();

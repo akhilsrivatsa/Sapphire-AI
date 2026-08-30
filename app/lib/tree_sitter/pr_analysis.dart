@@ -35,33 +35,46 @@ Future<Map<String, SectionCodeContext>> analyzeChangedFiles(
   // name, across the whole PR (not just one file) -- a rename/refactor PR
   // often touches a definition in one file and call sites in another.
   final stableIdsByDefinedName = <String, Set<String>>{};
-  final diffTextByStableId = <String, String>{};
+
+  // Real call/invocation-site references found per file, kept until
+  // every file's definitions are known (a call in one file can reference
+  // a definition changed in a different file).
+  final referencesByFile = <String, List<CodeReference>>{};
 
   for (final file in files) {
     final chunks = chunksByFilePath[file.path];
     if (chunks == null || chunks.isEmpty) continue;
-    for (final chunk in chunks) {
-      diffTextByStableId[chunk.stableId] = chunk.diffText;
-    }
 
     final grammarUrl = grammarUrlForFile(file.path);
-    final rawContentUrl = file.rawContentUrl;
-    if (grammarUrl == null || rawContentUrl == null) continue;
+    if (grammarUrl == null) continue;
 
     List<CodeDefinition> definitions;
     try {
+      final sourceText = await resolveRawContent(file);
+      if (sourceText == null) continue;
       final language = await TreeSitterLanguage.load(grammarUrl);
-      final sourceText = await fetchRawContent(rawContentUrl);
       final root = language.parse(sourceText);
       if (root == null) continue;
       definitions = findDefinitions(root);
+      referencesByFile[file.path] = findCallReferences(root);
     } catch (_) {
       continue; // best-effort -- see doc comment above
     }
 
     for (final chunk in chunks) {
       final midLine = ((chunk.startLine + chunk.endLine) / 2).round();
-      final enclosing = enclosingDefinition(definitions, midLine);
+      final candidate = enclosingDefinition(definitions, midLine);
+      // A definition only really describes this chunk if it contains the
+      // chunk's *whole* range, not just its midpoint -- otherwise a chunk
+      // that's actually a whole new file with several functions in it
+      // (one big hunk, common for newly added files) would get labeled
+      // as whatever single function happens to sit at the midpoint, and
+      // a "Functions only" filter would then show that entire file's
+      // diff, not just a function. Better to leave it unclassified than
+      // mislabel a chunk that's bigger than any one definition.
+      final enclosing = candidate != null && candidate.startLine <= chunk.startLine && candidate.endLine >= chunk.endLine
+          ? candidate
+          : null;
       results[chunk.stableId] = SectionCodeContext(kind: enclosing?.kind);
       if (enclosing != null) {
         stableIdsByDefinedName
@@ -71,24 +84,30 @@ Future<Map<String, SectionCodeContext>> analyzeChangedFiles(
     }
   }
 
-  // Second pass: for every defined name, find every other chunk (in any
-  // file) whose diff text mentions it, and link them both ways.
-  for (final entry in stableIdsByDefinedName.entries) {
-    final name = entry.key;
-    final definingStableIds = entry.value;
-    for (final otherEntry in diffTextByStableId.entries) {
-      final otherStableId = otherEntry.key;
-      if (definingStableIds.contains(otherStableId)) continue;
-      if (!plausiblyReferences(otherEntry.value, name)) continue;
+  // Second pass: for every real call/reference site found anywhere in
+  // the PR, if its name matches a definition changed in this PR, link
+  // the chunk the reference itself falls inside to every chunk that
+  // defines that name.
+  for (final fileEntry in referencesByFile.entries) {
+    final chunks = chunksByFilePath[fileEntry.key] ?? const <DiffChunk>[];
+    for (final reference in fileEntry.value) {
+      final definingStableIds = stableIdsByDefinedName[reference.name];
+      if (definingStableIds == null || definingStableIds.isEmpty) continue;
+
+      DiffChunk? referenceChunk;
+      for (final chunk in chunks) {
+        if (chunk.startLine <= reference.line && chunk.endLine >= reference.line) {
+          referenceChunk = chunk;
+          break;
+        }
+      }
+      if (referenceChunk == null) continue;
+      final referenceStableId = referenceChunk.stableId;
+      if (definingStableIds.contains(referenceStableId)) continue; // referencing itself
+
       for (final definingStableId in definingStableIds) {
-        results
-            .putIfAbsent(definingStableId, () => SectionCodeContext())
-            .relatedStableIds
-            .add(otherStableId);
-        results
-            .putIfAbsent(otherStableId, () => SectionCodeContext())
-            .relatedStableIds
-            .add(definingStableId);
+        results.putIfAbsent(definingStableId, () => SectionCodeContext()).relatedStableIds.add(referenceStableId);
+        results.putIfAbsent(referenceStableId, () => SectionCodeContext()).relatedStableIds.add(definingStableId);
       }
     }
   }
