@@ -48,7 +48,7 @@ app-facing profile record.
 - Clean callback URI tests for the root and a specific PR route
 - Live private queue verification against `akhilsrivatsa/diffstate`, returning
   the actual open PR #1 through the deployed GitHub App function
-- Production deployment `dpl_3JTZpv6atvyaizHALdXbqgj2xdkv` is ready and
+- Production deployment `dpl_FXHyfWBovkrocomGBRfFhnRGoSSt` is ready and
   aliased to `https://diffstate.vercel.app`
 - Supabase security advisors: no table/RLS findings; the project reports only
   the existing leaked-password-protection warning, which does not affect the

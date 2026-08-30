@@ -219,7 +219,8 @@ remote build image and generated JavaScript is not committed to Git.
 - Project: `bharath-raghunaths-projects/diffstate`
 - Production URL: `https://diffstate.vercel.app`
 - Initial production deployment: `dpl_GyzjT7qLHKweGLQKEX82kRCipivX`
-- SapphireAI production deployment: `dpl_3JTZpv6atvyaizHALdXbqgj2xdkv`
+- Initial SapphireAI production deployment: `dpl_3JTZpv6atvyaizHALdXbqgj2xdkv`
+- Latest integrated production deployment: `dpl_FXHyfWBovkrocomGBRfFhnRGoSSt`
 - Verified on 2026-08-29 with `dart-lang/http#1917` and seven live sections.
 - Verified on 2026-08-30 with the real private `akhilsrivatsa/diffstate#1`
   queue, agent context, profile persistence, and a clean OAuth callback URL.
