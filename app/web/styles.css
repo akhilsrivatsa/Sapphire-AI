@@ -3358,7 +3358,9 @@ pre.diff div {
   gap: 9px;
 }
 
-.workspace-repository-picker button,
+/* Menu triggers and options are buttons too; keep the primary command style
+   scoped so it cannot override their readable surface states. */
+.workspace-open-repository,
 .workspace-warning button,
 .workspace-warning-action {
   display: inline-flex;
@@ -3376,7 +3378,7 @@ pre.diff div {
   white-space: nowrap;
 }
 
-.workspace-repository-picker button:hover,
+.workspace-open-repository:hover,
 .workspace-warning button:hover,
 .workspace-warning-action:hover {
   border-color: #0e6db5;
