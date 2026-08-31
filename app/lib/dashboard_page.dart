@@ -45,6 +45,24 @@ enum _FeedSource {
   const _FeedSource(this.label);
 }
 
+class _RepositoryChoice {
+  final String owner;
+  final String name;
+  final String accessLabel;
+  final bool isExternal;
+
+  const _RepositoryChoice({
+    required this.owner,
+    required this.name,
+    required this.accessLabel,
+    this.isExternal = false,
+  });
+
+  String get slug => '$owner/$name';
+  String get searchText => '$owner $name $accessLabel'.toLowerCase();
+  String get initial => name.isEmpty ? '?' : name.substring(0, 1).toUpperCase();
+}
+
 /// Shows open pull requests from one repository, one account, or every
 /// authorized GitHub App installation. The concrete repository in the URL is
 /// retained as a public-repository fallback and as the review target.
@@ -731,9 +749,10 @@ class DashboardPage {
     final compactClass = compact ? ' repository-picker-compact' : '';
     return '<form class="repository-picker$compactClass" id="repository-picker">'
         '<label for="repository-slug">Repository</label>'
+        '<div class="repository-input-shell"><span class="repository-input-glyph" aria-hidden="true"><i></i></span>'
         '<input id="repository-slug" name="repository" value="${_escapeHtml('$owner/$repo')}" '
-        'autocomplete="off" spellcheck="false" aria-describedby="repository-error">'
-        '<button type="submit">Load</button>'
+        'autocomplete="off" spellcheck="false" aria-describedby="repository-error"></div>'
+        '<button type="submit"><span>Load queue</span><i aria-hidden="true">&rarr;</i></button>'
         '<span id="repository-error" class="repository-error" role="alert"></span>'
         '</form>';
   }
@@ -779,38 +798,72 @@ class DashboardPage {
       );
     }
     buffer.writeln('</div>');
-    buffer.writeln(
-      '<form id="workspace-repository-picker" class="workspace-repository-picker">'
-      '<label for="workspace-repository">Repository</label>'
-      '<select id="workspace-repository" name="repository">',
-    );
+    final choices = <_RepositoryChoice>[];
     final currentRepositoryIsInstalled = workspace.repositories.any(
       (repository) =>
           repository.owner.toLowerCase() == owner.toLowerCase() &&
           repository.name.toLowerCase() == repo.toLowerCase(),
     );
     if (!currentRepositoryIsInstalled) {
-      final selected = workspaceScope == WorkspaceScope.repository
-          ? ' selected'
-          : '';
-      buffer.writeln(
-        '<option value="${_escapeHtml('$owner/$repo')}"$selected>${_escapeHtml('$owner/$repo')} &middot; External or public</option>',
+      choices.add(
+        _RepositoryChoice(
+          owner: owner,
+          name: repo,
+          accessLabel: 'External',
+          isExternal: true,
+        ),
       );
     }
     for (final repository in workspace.repositories) {
-      final selected =
-          workspaceScope == WorkspaceScope.repository &&
-              repository.owner.toLowerCase() == owner.toLowerCase() &&
-              repository.name.toLowerCase() == repo.toLowerCase()
-          ? ' selected'
-          : '';
-      final privacy = repository.isPrivate ? 'Private' : 'Public';
-      buffer.writeln(
-        '<option value="${_escapeHtml(repository.slug)}"$selected>${_escapeHtml(repository.slug)} · $privacy</option>',
+      choices.add(
+        _RepositoryChoice(
+          owner: repository.owner,
+          name: repository.name,
+          accessLabel: repository.isPrivate ? 'Private' : 'Public',
+        ),
       );
     }
+    final selectedChoice = choices.firstWhere(
+      (choice) =>
+          workspaceScope == WorkspaceScope.repository &&
+          choice.owner.toLowerCase() == owner.toLowerCase() &&
+          choice.name.toLowerCase() == repo.toLowerCase(),
+      orElse: () => choices.first,
+    );
+    final optionRows = choices.map((choice) {
+      final selected = choice.slug == selectedChoice.slug;
+      final externalClass = choice.isExternal
+          ? ' repository-menu-option-external'
+          : '';
+      return '<button class="repository-menu-option$externalClass" type="button" role="option" tabindex="-1" aria-selected="$selected" data-repository-option data-repository-slug="${_escapeHtml(choice.slug)}" data-repository-owner="${_escapeHtml(choice.owner)}" data-repository-name="${_escapeHtml(choice.name)}" data-repository-access="${_escapeHtml(choice.accessLabel)}" data-repository-search="${_escapeHtml(choice.searchText)}">'
+          '<span class="repository-option-glyph" aria-hidden="true">${_escapeHtml(choice.initial)}</span>'
+          '<span class="repository-option-copy"><small>${_escapeHtml(choice.owner)}</small><strong>${_escapeHtml(choice.name)}</strong></span>'
+          '<span class="repository-option-access">${_escapeHtml(choice.accessLabel)}</span>'
+          '<span class="repository-option-check" aria-hidden="true"></span>'
+          '</button>';
+    }).join();
+    final repositoryNoun = choices.length == 1 ? 'repository' : 'repositories';
+    final search = choices.length > 4
+        ? '<label class="repository-menu-search"><span class="repository-search-icon" aria-hidden="true"></span><input id="workspace-repository-search" type="search" placeholder="Find a repository" autocomplete="off" aria-label="Find a repository"></label>'
+        : '';
     buffer.writeln(
-      '</select><button type="submit">Open</button>'
+      '<form id="workspace-repository-picker" class="workspace-repository-picker">'
+      '<label id="workspace-repository-label" for="workspace-repository-trigger">Repository</label>'
+      '<div class="repository-combobox" id="workspace-repository-combobox">'
+      '<button id="workspace-repository-trigger" class="repository-combobox-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="workspace-repository-menu">'
+      '<span class="repository-trigger-glyph" aria-hidden="true"><i></i></span>'
+      '<span class="repository-trigger-copy"><small>${_escapeHtml(selectedChoice.owner)}</small><strong>${_escapeHtml(selectedChoice.name)}</strong></span>'
+      '<span class="repository-trigger-meta"><small>${_escapeHtml(selectedChoice.accessLabel)}</small><i aria-hidden="true"></i></span>'
+      '</button>'
+      '<div id="workspace-repository-menu" class="repository-menu" hidden>'
+      '<header><div><span>Choose repository</span><small>${choices.length} $repositoryNoun available</small></div><kbd>ESC</kbd></header>'
+      '$search'
+      '<div class="repository-menu-options" role="listbox" aria-labelledby="workspace-repository-label">$optionRows</div>'
+      '<p id="workspace-repository-empty" class="repository-menu-empty" hidden>No repositories match this search.</p>'
+      '</div>'
+      '<input id="workspace-repository" name="repository" type="hidden" value="${_escapeHtml(selectedChoice.slug)}">'
+      '</div>'
+      '<button class="workspace-open-repository" type="submit"><span>Open queue</span><i aria-hidden="true">&rarr;</i></button>'
       '<a class="workspace-manage-access" href="${_escapeHtml(workspace.installUrl)}" target="_blank" rel="noopener">Manage GitHub access</a>'
       '</form></div>',
     );
@@ -851,16 +904,184 @@ class DashboardPage {
 
   void _attachWorkspacePicker() {
     final form = outputElement.querySelector('#workspace-repository-picker');
-    final select = outputElement.querySelector(
+    final selectedRepository = outputElement.querySelector(
       '#workspace-repository',
-    ) as web.HTMLSelectElement?;
-    if (form == null || select == null) return;
+    ) as web.HTMLInputElement?;
+    final combo = outputElement.querySelector(
+      '#workspace-repository-combobox',
+    ) as web.HTMLElement?;
+    final trigger = outputElement.querySelector(
+      '#workspace-repository-trigger',
+    ) as web.HTMLButtonElement?;
+    final menu = outputElement.querySelector(
+      '#workspace-repository-menu',
+    ) as web.HTMLElement?;
+    final search = outputElement.querySelector(
+      '#workspace-repository-search',
+    ) as web.HTMLInputElement?;
+    final empty = outputElement.querySelector(
+      '#workspace-repository-empty',
+    ) as web.HTMLElement?;
+    if (form == null ||
+        selectedRepository == null ||
+        combo == null ||
+        trigger == null ||
+        menu == null) {
+      return;
+    }
+
+    final options = <web.HTMLButtonElement>[];
+    final optionNodes = outputElement.querySelectorAll(
+      '[data-repository-option]',
+    );
+    for (var i = 0; i < optionNodes.length; i++) {
+      options.add(optionNodes.item(i) as web.HTMLButtonElement);
+    }
+
+    List<web.HTMLButtonElement> matchingOptions() {
+      final query = search?.value.trim().toLowerCase() ?? '';
+      return options
+          .where(
+            (option) => (option.getAttribute('data-repository-search') ?? '')
+                .contains(query),
+          )
+          .toList();
+    }
+
+    void updateFilter() {
+      final matches = matchingOptions();
+      for (final option in options) {
+        option.hidden = (!matches.contains(option)).toJS;
+      }
+      if (empty != null) empty.hidden = matches.isNotEmpty.toJS;
+    }
+
+    void setOpen(bool open, {bool focusSelected = false}) {
+      menu.hidden = (!open).toJS;
+      trigger.setAttribute('aria-expanded', '$open');
+      combo.classList.toggle('repository-combobox-open', open);
+      if (!open) {
+        if (search != null) search.value = '';
+        updateFilter();
+        return;
+      }
+      if (search != null) {
+        search.focus();
+      } else if (focusSelected) {
+        final selected = options.where(
+          (option) => option.getAttribute('aria-selected') == 'true',
+        );
+        (selected.isEmpty ? options.first : selected.first).focus();
+      }
+    }
+
+    void selectOption(web.HTMLButtonElement option) {
+      final slug = option.getAttribute('data-repository-slug');
+      final owner = option.getAttribute('data-repository-owner');
+      final name = option.getAttribute('data-repository-name');
+      final access = option.getAttribute('data-repository-access');
+      if (slug == null || owner == null || name == null || access == null) {
+        return;
+      }
+      selectedRepository.value = slug;
+      trigger.querySelector('.repository-trigger-copy small')?.textContent =
+          owner;
+      trigger.querySelector('.repository-trigger-copy strong')?.textContent =
+          name;
+      trigger.querySelector('.repository-trigger-meta small')?.textContent =
+          access;
+      for (final item in options) {
+        item.setAttribute('aria-selected', '${identical(item, option)}');
+      }
+      setOpen(false);
+      trigger.focus();
+    }
+
+    void focusRelative(web.HTMLButtonElement current, int delta) {
+      final matches = matchingOptions();
+      if (matches.isEmpty) return;
+      final currentIndex = matches.indexOf(current);
+      final nextIndex = currentIndex < 0
+          ? 0
+          : (currentIndex + delta + matches.length) % matches.length;
+      matches[nextIndex].focus();
+    }
+
+    trigger.addEventListener(
+      'click',
+      ((web.Event _) {
+        final isOpen = trigger.getAttribute('aria-expanded') == 'true';
+        setOpen(!isOpen, focusSelected: true);
+      }).toJS,
+    );
+    trigger.addEventListener(
+      'keydown',
+      ((web.Event event) {
+        final keyboardEvent = event as web.KeyboardEvent;
+        if (keyboardEvent.key == 'ArrowDown' ||
+            keyboardEvent.key == 'ArrowUp') {
+          keyboardEvent.preventDefault();
+          setOpen(true, focusSelected: true);
+        }
+      }).toJS,
+    );
+    for (final option in options) {
+      option.addEventListener(
+        'click',
+        ((web.Event _) => selectOption(option)).toJS,
+      );
+      option.addEventListener(
+        'keydown',
+        ((web.Event event) {
+          final keyboardEvent = event as web.KeyboardEvent;
+          if (keyboardEvent.key == 'ArrowDown') {
+            keyboardEvent.preventDefault();
+            focusRelative(option, 1);
+          } else if (keyboardEvent.key == 'ArrowUp') {
+            keyboardEvent.preventDefault();
+            focusRelative(option, -1);
+          } else if (keyboardEvent.key == 'Escape') {
+            keyboardEvent.preventDefault();
+            setOpen(false);
+            trigger.focus();
+          }
+        }).toJS,
+      );
+    }
+    search?.addEventListener('input', ((web.Event _) => updateFilter()).toJS);
+    search?.addEventListener(
+      'keydown',
+      ((web.Event event) {
+        final keyboardEvent = event as web.KeyboardEvent;
+        final matches = matchingOptions();
+        if (keyboardEvent.key == 'ArrowDown' && matches.isNotEmpty) {
+          keyboardEvent.preventDefault();
+          matches.first.focus();
+        } else if (keyboardEvent.key == 'Enter' && matches.length == 1) {
+          keyboardEvent.preventDefault();
+          selectOption(matches.first);
+        } else if (keyboardEvent.key == 'Escape') {
+          keyboardEvent.preventDefault();
+          setOpen(false);
+          trigger.focus();
+        }
+      }).toJS,
+    );
+    form.addEventListener(
+      'focusout',
+      ((web.Event _) {
+        Timer.run(() {
+          final active = web.document.activeElement;
+          if (active == null || !combo.contains(active)) setOpen(false);
+        });
+      }).toJS,
+    );
 
     form.addEventListener(
       'submit',
       ((web.Event event) {
         event.preventDefault();
-        final parts = select.value.split('/');
+        final parts = selectedRepository.value.split('/');
         if (parts.length != 2) return;
         navigateTo(
           dashboardRoute(
