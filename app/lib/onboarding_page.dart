@@ -88,10 +88,12 @@ class OnboardingPage {
       );
     }
     final accountRows = workspace.accounts.map((account) {
-      final state = account.installed
+      final state = account.accessKind == GitHubWorkspaceAccountAccess.shared
+          ? account.installed
+                ? '${account.repositoryCount} shared repos connected'
+                : '${account.repositoryCount} public repos shared'
+          : account.installed
           ? '${account.repositoryCount} repos connected'
-          : account.accessKind == GitHubWorkspaceAccountAccess.shared
-          ? '${account.repositoryCount} public repos shared'
           : account.repositoryCount > 0
           ? '${account.repositoryCount} public repos available'
           : 'GitHub App not installed';

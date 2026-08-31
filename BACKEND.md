@@ -92,14 +92,18 @@ and only then mints installation tokens.
 - A personal installation is visible only to that same GitHub login. An
   organization installation is visible only when the viewer is a verified
   member of that organization.
+- For an installation owned by another personal account or an organization
+  where the viewer is an outside collaborator, the function checks the
+  viewer's permission on every installed repository. Only repositories where
+  GitHub confirms readable collaborator access are returned.
 - The GitHub numeric id returned by `/user` must match the GitHub identity on
   the authenticated Supabase user, preventing provider-token substitution.
 - The backend never persists or logs provider tokens. Installation tokens are
   never stored, logged, or returned to the browser.
-- A private repository shared by an outside owner is not discoverable in the
-  current OAuth workspace flow, even if that owner has installed the App.
-  Supporting that intersection without scanning every App customer requires
-  migrating authentication to a GitHub App user access token.
+- A private repository shared by an outside owner is discoverable only when
+  that owner has installed the App on the repository and GitHub confirms the
+  viewer's collaborator permission. A future GitHub App user access token
+  should replace the installation scan as the customer count grows.
 
 ### `github-app-pr-files`
 Fetches a PR's changed files through the GitHub App's installation token.

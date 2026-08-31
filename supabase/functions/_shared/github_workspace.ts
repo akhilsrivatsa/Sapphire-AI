@@ -19,3 +19,19 @@ export function selectUninstalledPublicRepositories<
       !installedRepositoryKeys.has(githubRepositoryKey(repository)),
   );
 }
+
+const readablePermissions = new Set([
+  'pull',
+  'read',
+  'triage',
+  'push',
+  'write',
+  'maintain',
+  'admin',
+]);
+
+export function repositoryPermissionAllowsRead(
+  permission: string | null | undefined,
+): boolean {
+  return permission != null && readablePermissions.has(permission);
+}

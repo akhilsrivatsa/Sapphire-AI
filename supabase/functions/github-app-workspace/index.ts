@@ -7,6 +7,7 @@
 import { create, getNumericDate } from 'https://deno.land/x/djwt@v3.0.2/mod.ts';
 import {
   githubRepositoryKey,
+  repositoryPermissionAllowsRead,
   selectUninstalledPublicRepositories,
 } from '../_shared/github_workspace.ts';
 
@@ -61,6 +62,10 @@ type GitHubPullRequest = {
   html_url: string;
   user: { login: string };
   requested_reviewers?: { login: string }[];
+};
+
+type GitHubRepositoryPermission = {
+  permission?: string;
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -176,6 +181,28 @@ async function fetchInstallationRepositories(
     page += 1;
   }
   return repositories;
+}
+
+async function viewerCanReadRepository(
+  installationToken: string,
+  repository: GitHubRepository,
+  viewerLogin: string,
+): Promise<boolean> {
+  const owner = encodeURIComponent(repository.owner.login);
+  const name = encodeURIComponent(repository.name);
+  const login = encodeURIComponent(viewerLogin);
+  const response = await githubRequest(
+    `https://api.github.com/repos/${owner}/${name}/collaborators/${login}/permission`,
+    installationToken,
+  );
+  if (response.status === 404) return false;
+  if (!response.ok) {
+    throw new Error(
+      `GitHub collaborator permission lookup failed: ${response.status}`,
+    );
+  }
+  const data = await response.json() as GitHubRepositoryPermission;
+  return repositoryPermissionAllowsRead(data.permission);
 }
 
 async function fetchOpenPullRequests(
@@ -303,16 +330,52 @@ Deno.serve(async (request) => {
       'https://api.github.com/app/installations',
       appJwt,
     );
-    const authorizedInstallations = installations.filter((installation) =>
-      allowedOwners.has(installation.account.login.toLowerCase())
-    );
-
-    const installationData = await mapWithConcurrency(
-      authorizedInstallations,
+    const installationResults = await mapWithConcurrency(
+      installations,
       4,
       async (installation) => {
-        const token = await createInstallationToken(appJwt, installation.id);
-        const repositories = await fetchInstallationRepositories(token);
+        const directlyAuthorized = allowedOwners.has(
+          installation.account.login.toLowerCase(),
+        );
+        let token: string;
+        let installedRepositories: GitHubRepository[];
+        try {
+          token = await createInstallationToken(appJwt, installation.id);
+          installedRepositories = await fetchInstallationRepositories(token);
+        } catch (error) {
+          if (directlyAuthorized) throw error;
+          console.error(
+            `Failed to inspect outside-owner installation ${installation.id}`,
+            error,
+          );
+          return null;
+        }
+        const repositories = directlyAuthorized
+          ? installedRepositories
+          : (await mapWithConcurrency(
+            installedRepositories,
+            8,
+            async (repository) => {
+              try {
+                return await viewerCanReadRepository(
+                    token,
+                    repository,
+                    viewer.login,
+                  )
+                  ? repository
+                  : null;
+              } catch (error) {
+                console.error(
+                  `Failed collaborator check for installation ${installation.id}`,
+                  error,
+                );
+                return null;
+              }
+            },
+          )).filter((repository): repository is GitHubRepository =>
+            repository != null
+          );
+        if (repositories.length === 0) return null;
         const warnings: string[] = [];
         const pullRequestGroups = await mapWithConcurrency(
           repositories,
@@ -333,6 +396,9 @@ Deno.serve(async (request) => {
         return { installation, repositories, pullRequestGroups, warnings };
       },
     );
+    const installationData = installationResults.filter((
+      item,
+    ): item is NonNullable<typeof item> => item != null);
 
     const installedRepositoryKeys = new Set(
       installationData.flatMap(({ repositories }) =>
@@ -390,7 +456,7 @@ Deno.serve(async (request) => {
     }
 
     const installationOwners = new Set(
-      authorizedInstallations.map((installation) =>
+      installationData.map(({ installation }) =>
         installation.account.login.toLowerCase()
       ),
     );
@@ -408,6 +474,7 @@ Deno.serve(async (request) => {
     const availableAccounts = [
       viewer,
       ...organizations,
+      ...installationData.map(({ installation }) => installation.account),
       ...publicRepositoryOwners,
     ].filter(
       (account, index, accounts) =>
