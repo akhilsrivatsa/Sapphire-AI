@@ -12,6 +12,7 @@ import 'brand.dart';
 import 'github_workspace.dart';
 import 'navigation_routes.dart';
 import 'reviewer_identity.dart';
+import 'repository_search.dart';
 import 'supabase_client.dart';
 import 'trial_entitlement.dart';
 import 'user_profile.dart';
@@ -856,7 +857,7 @@ class DashboardPage {
       '<span class="repository-trigger-meta"><small>${_escapeHtml(selectedChoice.accessLabel)}</small><i aria-hidden="true"></i></span>'
       '</button>'
       '<div id="workspace-repository-menu" class="repository-menu" hidden>'
-      '<header><div><span>Choose repository</span><small>${choices.length} $repositoryNoun available</small></div><kbd>ESC</kbd></header>'
+      '<header><div><span>Choose repository</span><small id="workspace-repository-count" aria-live="polite">${choices.length} $repositoryNoun available</small></div><kbd>ESC</kbd></header>'
       '$search'
       '<div class="repository-menu-options" role="listbox" aria-labelledby="workspace-repository-label">$optionRows</div>'
       '<p id="workspace-repository-empty" class="repository-menu-empty" hidden>No repositories match this search.</p>'
@@ -922,6 +923,12 @@ class DashboardPage {
     final empty = outputElement.querySelector(
       '#workspace-repository-empty',
     ) as web.HTMLElement?;
+    final count = outputElement.querySelector(
+      '#workspace-repository-count',
+    ) as web.HTMLElement?;
+    final optionsContainer = outputElement.querySelector(
+      '.repository-menu-options',
+    ) as web.HTMLElement?;
     if (form == null ||
         selectedRepository == null ||
         combo == null ||
@@ -937,23 +944,58 @@ class DashboardPage {
     for (var i = 0; i < optionNodes.length; i++) {
       options.add(optionNodes.item(i) as web.HTMLButtonElement);
     }
+    final originalIndexes = <web.HTMLButtonElement, int>{
+      for (var i = 0; i < options.length; i++) options[i]: i,
+    };
 
     List<web.HTMLButtonElement> matchingOptions() {
-      final query = search?.value.trim().toLowerCase() ?? '';
-      return options
-          .where(
-            (option) => (option.getAttribute('data-repository-search') ?? '')
-                .contains(query),
-          )
-          .toList();
+      final query = search?.value.trim() ?? '';
+      final matches = <({web.HTMLButtonElement option, int score})>[];
+      for (final option in options) {
+        final score = repositorySearchScore(
+          owner: option.getAttribute('data-repository-owner') ?? '',
+          name: option.getAttribute('data-repository-name') ?? '',
+          access: option.getAttribute('data-repository-access') ?? '',
+          query: query,
+        );
+        if (score != null) matches.add((option: option, score: score));
+      }
+      matches.sort((left, right) {
+        final scoreOrder = left.score.compareTo(right.score);
+        if (scoreOrder != 0) return scoreOrder;
+        return originalIndexes[left.option]!.compareTo(
+          originalIndexes[right.option]!,
+        );
+      });
+      return matches.map((match) => match.option).toList();
     }
 
     void updateFilter() {
       final matches = matchingOptions();
+      final visibleOptions = matches.toSet();
+      final hasQuery = search?.value.trim().isNotEmpty ?? false;
       for (final option in options) {
-        option.hidden = (!matches.contains(option)).toJS;
+        option.hidden = (!visibleOptions.contains(option)).toJS;
+        option.classList.remove('repository-menu-option-best');
+      }
+      if (hasQuery && matches.isNotEmpty) {
+        matches.first.classList.add('repository-menu-option-best');
+      }
+      if (optionsContainer != null) {
+        for (final option in matches) {
+          optionsContainer.appendChild(option);
+        }
       }
       if (empty != null) empty.hidden = matches.isNotEmpty.toJS;
+      if (count != null) {
+        if (hasQuery) {
+          count.textContent =
+              '${matches.length} ${matches.length == 1 ? 'match' : 'matches'}';
+        } else {
+          count.textContent =
+              '${options.length} ${options.length == 1 ? 'repository' : 'repositories'} available';
+        }
+      }
     }
 
     void setOpen(bool open, {bool focusSelected = false}) {
@@ -1057,7 +1099,7 @@ class DashboardPage {
         if (keyboardEvent.key == 'ArrowDown' && matches.isNotEmpty) {
           keyboardEvent.preventDefault();
           matches.first.focus();
-        } else if (keyboardEvent.key == 'Enter' && matches.length == 1) {
+        } else if (keyboardEvent.key == 'Enter' && matches.isNotEmpty) {
           keyboardEvent.preventDefault();
           selectOption(matches.first);
         } else if (keyboardEvent.key == 'Escape') {
