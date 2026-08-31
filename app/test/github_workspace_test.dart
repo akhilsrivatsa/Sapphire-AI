@@ -12,6 +12,7 @@ void main() {
           'login': 'acme',
           'type': 'Organization',
           'avatarUrl': 'https://avatars.example/acme.png',
+          'accessKind': 'organization',
           'installed': true,
           'repositoryCount': 2,
         },
@@ -44,7 +45,25 @@ void main() {
     expect(workspace.repositories.single.slug, 'acme/api');
     expect(workspace.pullRequests.single.repositoryOwner, 'acme');
     expect(workspace.pullRequests.single.repositoryName, 'api');
+    expect(workspace.accounts.single.hasRepositoryAccess, isTrue);
   });
+
+  test(
+    'treats public repositories as available without an App installation',
+    () {
+      const account = GitHubWorkspaceAccount(
+        login: 'shared-owner',
+        type: 'User',
+        avatarUrl: null,
+        accessKind: GitHubWorkspaceAccountAccess.shared,
+        installed: false,
+        repositoryCount: 1,
+      );
+
+      expect(account.hasRepositoryAccess, isTrue);
+      expect(account.accessKind, GitHubWorkspaceAccountAccess.shared);
+    },
+  );
 
   test('rejects incomplete workspace repository data', () {
     expect(

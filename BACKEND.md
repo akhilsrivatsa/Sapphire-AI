@@ -37,7 +37,7 @@ No table stores diff or file content — only metadata (hashes, line numbers, st
 
 ## Auth
 
-- **Sign-in**: GitHub OAuth via Supabase Auth, requesting `read:org`. This verifies organization membership but grants no repository-content access; the frontend deliberately does not request the broad `repo` OAuth scope.
+- **Sign-in**: GitHub OAuth via Supabase Auth, requesting `read:org`. This verifies organization membership and lets GitHub return public repositories the viewer can already access. Private repository content remains unavailable to this token because the frontend deliberately does not request the broad `repo` OAuth scope.
 - **Session persistence**: `app/lib/auth.dart` initializes auth once before
   routing. The plain `package:supabase` client does not persist sessions on its
   own, so the app stores the session in `localStorage`. It also retains the
@@ -54,14 +54,14 @@ No table stores diff or file content — only metadata (hashes, line numbers, st
 
 ## GitHub integrations — two separate ones, don't confuse them
 
-1. **OAuth App** (via Supabase Auth) — identifies the viewer and verifies their organization memberships with `read:org`.
+1. **OAuth App** (via Supabase Auth) — identifies the viewer, verifies their organization memberships, and discovers public repositories they own or collaborate on with `read:org`.
 2. **GitHub App** ("DiffState Reviews", https://github.com/apps/diffstate-reviews) — separate, installed per-repo, used for anything requiring real repo access:
    - **Contents: Read** — file contents on repos it's installed on.
    - **Pull requests: Read & write** — read for private-repo PR data; write is what lets SapphireAI merge a PR.
    - Install URL: `https://github.com/apps/diffstate-reviews/installations/new`.
    - Secrets it needs: `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (already set in Supabase).
 
-Public repository fallback reads directly from the browser. Authenticated owner/all queues use the GitHub App even for public repositories so one live installation inventory powers the selector and queue.
+Authenticated workspaces merge two live GitHub sources: public repositories visible to the signed-in OAuth identity and private/public repositories granted to matching GitHub App installations. App-installed entries win during deduplication. Individual public PR routes can still use the browser fallback.
 
 ## Edge Functions — deployed today
 
@@ -73,15 +73,22 @@ authenticated SapphireAI user.
 
 Returns the signed-in viewer's authorized GitHub App workspace. The browser
 sends the GitHub OAuth provider token in `x-github-token`; the function verifies
-the viewer through `/user`, loads `/user/orgs`, intersects those account owners
-with the App's installations, and only then mints installation tokens.
+the viewer through `/user`, loads `/user/orgs` and the viewer's public
+`/user/repos`, intersects verified account owners with the App's installations,
+and only then mints installation tokens.
 
 - **Request**: authenticated `POST` with no body.
 - **Success (200)**: `{ viewerLogin, grantedScopes, installUrl, accounts, repositories, pullRequests, warnings }`; the exact field contract is in `frontend.md`.
 - **Reconnect required (401)**: missing or invalid GitHub provider token.
 - **Upstream failure (502)**: GitHub or installation enumeration failed.
-- Accounts without an installation are returned with `installed: false` and
-  `repositoryCount: 0`, allowing the frontend to present a Connect action.
+- Public collaborator and organization repositories are grouped by owner even
+  when that owner has no matching App installation. Those accounts return
+  `accessKind: "shared"`, `installed: false`, and a non-zero
+  `repositoryCount`; the frontend keeps them selectable and explains that the
+  owner controls private access.
+- Accounts with neither public repositories nor an installation return
+  `installed: false` and `repositoryCount: 0`, allowing the frontend to present
+  a Connect action.
 - A personal installation is visible only to that same GitHub login. An
   organization installation is visible only when the viewer is a verified
   member of that organization.
@@ -89,6 +96,10 @@ with the App's installations, and only then mints installation tokens.
   the authenticated Supabase user, preventing provider-token substitution.
 - The backend never persists or logs provider tokens. Installation tokens are
   never stored, logged, or returned to the browser.
+- A private repository shared by an outside owner is not discoverable in the
+  current OAuth workspace flow, even if that owner has installed the App.
+  Supporting that intersection without scanning every App customer requires
+  migrating authentication to a GitHub App user access token.
 
 ### `github-app-pr-files`
 Fetches a PR's changed files through the GitHub App's installation token.

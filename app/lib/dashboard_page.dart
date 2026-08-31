@@ -421,10 +421,21 @@ class DashboardPage {
     }
     final activeAccount = _activeWorkspaceAccount;
     if (activeAccount != null && !activeAccount.installed) {
+      final hasPublicRepositories = activeAccount.repositoryCount > 0;
+      final isShared =
+          activeAccount.accessKind == GitHubWorkspaceAccountAccess.shared;
+      final message = isShared
+          ? '${activeAccount.repositoryCount} public repositories shared from ${activeAccount.login} are available. The repository owner must connect SapphireAI before private repositories can be synchronized.'
+          : hasPublicRepositories
+          ? '${activeAccount.repositoryCount} public repositories are available for ${activeAccount.login}. Install the GitHub App to include private repositories and full review context.'
+          : 'SapphireAI is not installed for ${activeAccount.login}. Connect the GitHub App to load its private repositories and pull requests.';
+      final action = hasPublicRepositories
+          ? 'Enable private repos'
+          : 'Connect GitHub App';
       buffer.writeln(
         '<div class="workspace-warning" role="status">'
-        '<span>SapphireAI is not installed for ${_escapeHtml(activeAccount.login)}. Connect the GitHub App to load its repositories and pull requests.</span>'
-        '<a class="workspace-warning-action" href="${_escapeHtml(_workspace!.installUrl)}" target="_blank" rel="noopener">Connect GitHub App</a>'
+        '<span>${_escapeHtml(message)}</span>'
+        '${isShared ? '' : '<a class="workspace-warning-action" href="${_escapeHtml(_workspace!.installUrl)}" target="_blank" rel="noopener">$action</a>'}'
         '</div>',
       );
     }
@@ -729,10 +740,10 @@ class DashboardPage {
                   account.login.toLowerCase()
           ? ' workspace-scope-active'
           : '';
-      final accessClass = account.installed
+      final accessClass = account.hasRepositoryAccess
           ? ''
           : ' workspace-scope-unavailable';
-      final accountCount = account.installed
+      final accountCount = account.hasRepositoryAccess
           ? '${account.repositoryCount}'
           : 'Connect';
       buffer.writeln(
