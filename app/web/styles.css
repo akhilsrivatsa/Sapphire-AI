@@ -2852,32 +2852,101 @@ pre.diff div {
   text-transform: uppercase;
 }
 
-.repository-picker input {
-  width: 100%;
-  min-height: 38px;
-  padding: 8px 11px;
+.repository-input-shell {
+  display: grid;
+  min-width: 0;
+  min-height: 42px;
+  grid-template-columns: 38px minmax(0, 1fr);
+  align-items: center;
+  overflow: hidden;
   border: 1px solid #cbd3cd;
   border-radius: 5px;
+  background: #ffffff;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.repository-input-glyph {
+  display: grid;
+  width: 38px;
+  height: 100%;
+  place-items: center;
+  border-right: 1px solid #e3e8e4;
+  background: #f5f8f6;
+}
+
+.repository-input-glyph i,
+.repository-trigger-glyph i {
+  position: relative;
+  width: 13px;
+  height: 16px;
+}
+
+.repository-input-glyph i::before,
+.repository-input-glyph i::after,
+.repository-trigger-glyph i::before,
+.repository-trigger-glyph i::after {
+  content: '';
+  position: absolute;
+  border: 1.5px solid #2885c7;
+  border-radius: 50%;
+}
+
+.repository-input-glyph i::before,
+.repository-trigger-glyph i::before {
+  top: 1px;
+  left: 0;
+  width: 4px;
+  height: 4px;
+  box-shadow: 0 10px 0 -1.5px #f5f8f6, 0 10px 0 0 #2885c7;
+}
+
+.repository-input-glyph i::after,
+.repository-trigger-glyph i::after {
+  top: 5px;
+  right: 0;
+  width: 4px;
+  height: 4px;
+}
+
+.repository-picker input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 0;
   outline: 0;
   background: #ffffff;
   color: #172019;
   font: 500 10.5px 'JetBrains Mono', monospace;
 }
 
-.repository-picker input:focus {
+.repository-input-shell:focus-within {
   border-color: #248fe0;
   box-shadow: 0 0 0 3px rgba(36, 143, 224, 0.11);
 }
 
 .repository-picker button {
-  min-height: 38px;
-  padding: 8px 14px;
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 15px;
   border: 1px solid #121814;
   border-radius: 5px;
   background: #121814;
   color: #ffffff;
   font: 700 9.5px 'Inter', sans-serif;
   cursor: pointer;
+}
+
+.repository-picker button i,
+.workspace-open-repository i {
+  font: 500 14px 'Inter', sans-serif;
+  transition: transform 140ms ease;
+}
+
+.repository-picker button:hover i,
+.workspace-open-repository:hover i {
+  transform: translateX(2px);
 }
 
 .repository-picker button:hover {
@@ -2972,7 +3041,7 @@ pre.diff div {
 .workspace-repository-picker {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
+  align-items: end;
   gap: 8px;
   margin-top: 10px;
 }
@@ -2981,21 +3050,312 @@ pre.diff div {
   grid-column: 1 / -1;
 }
 
-.workspace-repository-picker select {
+.repository-combobox {
+  position: relative;
   min-width: 0;
-  min-height: 36px;
-  padding: 7px 30px 7px 10px;
+}
+
+.repository-combobox-trigger {
+  display: grid;
+  width: 100%;
+  min-height: 48px;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  padding: 0 13px 0 0;
   border: 1px solid #cbd3cd;
-  border-radius: 5px;
+  border-radius: 6px;
   outline: 0;
   background: #ffffff;
   color: #172019;
-  font: 500 9.5px 'JetBrains Mono', monospace;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, box-shadow 140ms ease,
+    background 140ms ease;
 }
 
-.workspace-repository-picker select:focus {
+.repository-combobox-trigger:hover {
+  border-color: #aebbb2;
+  background: #fcfdfc;
+}
+
+.repository-combobox-trigger:focus-visible,
+.repository-combobox-open .repository-combobox-trigger {
   border-color: #248fe0;
   box-shadow: 0 0 0 3px rgba(36, 143, 224, 0.11);
+}
+
+.repository-trigger-glyph {
+  display: grid;
+  width: 42px;
+  height: 46px;
+  place-items: center;
+  border-right: 1px solid #e3e8e4;
+  background: #f5f8f6;
+  border-radius: 5px 0 0 5px;
+}
+
+.repository-trigger-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.repository-trigger-copy small {
+  overflow: hidden;
+  color: #7a8780;
+  font: 600 7.5px 'JetBrains Mono', monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repository-trigger-copy strong {
+  overflow: hidden;
+  color: #172019;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repository-trigger-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.repository-trigger-meta small {
+  padding: 3px 6px;
+  border: 1px solid #d9e2dd;
+  border-radius: 3px;
+  background: #f3f6f4;
+  color: #647169;
+  font: 600 7px 'JetBrains Mono', monospace;
+  text-transform: uppercase;
+}
+
+.repository-trigger-meta i {
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid #647169;
+  border-bottom: 1.5px solid #647169;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 140ms ease;
+}
+
+.repository-combobox-open .repository-trigger-meta i {
+  transform: translateY(2px) rotate(225deg);
+}
+
+.repository-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 7px);
+  right: 0;
+  left: 0;
+  overflow: hidden;
+  border: 1px solid #c8d2cc;
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: 0 16px 38px rgba(20, 31, 24, 0.16),
+    0 3px 10px rgba(20, 31, 24, 0.08);
+}
+
+.repository-menu[hidden] {
+  display: none;
+}
+
+.repository-menu header {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid #e4e9e6;
+  background: #f7f9f8;
+}
+
+.repository-menu header div {
+  display: flex;
+  flex-direction: column;
+}
+
+.repository-menu header span {
+  color: #1a241d;
+  font-size: 9px;
+  font-weight: 750;
+}
+
+.repository-menu header small {
+  color: #7b8780;
+  font: 500 7.5px 'JetBrains Mono', monospace;
+}
+
+.repository-menu header kbd {
+  padding: 2px 5px;
+  border: 1px solid #d4ddd7;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #8a968f;
+  font: 600 6.5px 'JetBrains Mono', monospace;
+}
+
+.repository-menu-search {
+  display: grid !important;
+  min-height: 42px;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: center;
+  margin: 9px 10px 5px;
+  border: 1px solid #d7dfda;
+  border-radius: 5px;
+  background: #ffffff;
+}
+
+.repository-menu-search:focus-within {
+  border-color: #248fe0;
+  box-shadow: 0 0 0 3px rgba(36, 143, 224, 0.09);
+}
+
+.repository-search-icon {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  margin-left: 11px;
+  border: 1.5px solid #6f7b74;
+  border-radius: 50%;
+}
+
+.repository-search-icon::after {
+  content: '';
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  width: 5px;
+  border-top: 1.5px solid #6f7b74;
+  transform: rotate(45deg);
+}
+
+.repository-menu-search input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #172019;
+  font: 500 9px 'Inter', sans-serif;
+  text-transform: none;
+}
+
+.repository-menu-options {
+  max-height: 280px;
+  padding: 5px;
+  overflow-y: auto;
+}
+
+.repository-menu-option {
+  display: grid;
+  width: 100%;
+  min-height: 52px;
+  grid-template-columns: 30px minmax(0, 1fr) auto 18px;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #172019;
+  cursor: pointer;
+  text-align: left;
+}
+
+.repository-menu-option:hover,
+.repository-menu-option:focus-visible {
+  border-color: #cfe2ef;
+  outline: 0;
+  background: #f1f8fc;
+}
+
+.repository-menu-option[aria-selected='true'] {
+  background: #edf7fd;
+}
+
+.repository-option-glyph {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 1px solid #cbded3;
+  border-radius: 4px;
+  background: #edf5f1;
+  color: #27765e;
+  font: 700 9px 'JetBrains Mono', monospace;
+}
+
+.repository-menu-option-external .repository-option-glyph {
+  border-color: #d8dde2;
+  background: #f2f4f6;
+  color: #66717a;
+}
+
+.repository-option-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.repository-option-copy small,
+.repository-option-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repository-option-copy small {
+  color: #7a8780;
+  font: 500 7px 'JetBrains Mono', monospace;
+}
+
+.repository-option-copy strong {
+  color: #172019;
+  font-size: 9.5px;
+}
+
+.repository-option-access {
+  padding: 3px 5px;
+  border: 1px solid #dce3df;
+  border-radius: 3px;
+  color: #6d7972;
+  font: 600 6.5px 'JetBrains Mono', monospace;
+  text-transform: uppercase;
+}
+
+.repository-option-check {
+  width: 8px;
+  height: 4px;
+  border-bottom: 1.5px solid transparent;
+  border-left: 1.5px solid transparent;
+  transform: translateY(-2px) rotate(-45deg);
+}
+
+.repository-menu-option[aria-selected='true'] .repository-option-check {
+  border-color: #1677b8;
+}
+
+.repository-menu-empty {
+  margin: 0;
+  padding: 18px 14px 22px;
+  color: #7b8780;
+  font-size: 8.5px;
+  text-align: center;
+}
+
+.repository-menu-empty[hidden] {
+  display: none;
+}
+
+.workspace-open-repository {
+  gap: 9px;
 }
 
 .workspace-repository-picker button,
@@ -3804,6 +4164,20 @@ pre.diff div {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
+  .repository-menu {
+    position: fixed;
+    z-index: 60;
+    top: auto;
+    right: 14px;
+    bottom: 14px;
+    left: 14px;
+    max-height: min(72vh, 520px);
+  }
+
+  .repository-menu-options {
+    max-height: min(52vh, 360px);
+  }
+
   .workspace-manage-access {
     grid-column: 1 / -1;
     min-height: 28px;
@@ -3930,6 +4304,20 @@ pre.diff div {
 
   .workspace-repository-picker {
     grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .repository-trigger-meta small {
+    display: none;
+  }
+
+  .workspace-open-repository span {
+    display: none;
+  }
+
+  .workspace-open-repository {
+    width: 44px;
+    padding-right: 0;
+    padding-left: 0;
   }
 
   .workspace-scope-links {
