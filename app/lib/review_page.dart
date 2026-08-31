@@ -773,9 +773,8 @@ class ReviewPage {
 
   /// Renders the list of changed files as jump links, in the sidebar — in
   /// whichever order GitHub returned them within each group (no sorting
-  /// beyond grouping — see DESIGN.md). Plain anchor links, so clicking one
-  /// just uses the browser's native in-page jump — no click handling
-  /// needed in Dart for this part.
+  /// beyond grouping — see DESIGN.md). The links remain native anchors, while
+  /// [_attachFileTrackingListeners] keeps selection and scrolling immediate.
   ///
   /// Grouped into three sections so it's obvious at a glance what needs
   /// attention: a file with any "Needs changes" section always surfaces
@@ -1188,42 +1187,113 @@ class ReviewPage {
     final main = outputElement.querySelector('.main-content');
     if (main == null) return;
 
+    final links = outputElement.querySelectorAll('a.file-nav-item');
+
+    void setActiveFile(int nextIndex) {
+      _activeFileIndex = nextIndex;
+      for (var i = 0; i < links.length; i++) {
+        final link = links.item(i) as web.HTMLElement;
+        final isActive = link.getAttribute('data-file-index') == '$nextIndex';
+        link.classList.toggle('file-nav-item-active', isActive);
+      }
+    }
+
     void updateActiveFile() {
       final fileBlocks = outputElement.querySelectorAll('.file-block');
       if (fileBlocks.length == 0) return;
       final mainTop = main.getBoundingClientRect().top;
-      var nextIndex = _activeFileIndex;
-      var closestDistance = double.infinity;
+      final atBottom =
+          main.scrollTop + main.clientHeight >= main.scrollHeight - 2;
+      var nextIndex =
+          int.tryParse(
+            (fileBlocks.item(0) as web.HTMLElement).id.replaceFirst(
+              'file-',
+              '',
+            ),
+          ) ??
+          _activeFileIndex;
       for (var i = 0; i < fileBlocks.length; i++) {
         final block = fileBlocks.item(i) as web.HTMLElement;
-        final distance = (block.getBoundingClientRect().top - mainTop - 120)
-            .abs();
-        if (distance < closestDistance) {
-          closestDistance = distance;
-          final anchor = block.id;
-          nextIndex =
-              int.tryParse(anchor.replaceFirst('file-', '')) ?? nextIndex;
-        }
+        final hasReachedActivationLine =
+            block.getBoundingClientRect().top <= mainTop + 120;
+        if (!hasReachedActivationLine && !atBottom) break;
+        nextIndex =
+            int.tryParse(block.id.replaceFirst('file-', '')) ?? nextIndex;
       }
       if (nextIndex == _activeFileIndex) return;
-      _activeFileIndex = nextIndex;
-
-      final links = outputElement.querySelectorAll('a.file-nav-item');
-      for (var i = 0; i < links.length; i++) {
-        final link = links.item(i) as web.HTMLElement;
-        final baseClass = (link.getAttribute('class') ?? '').replaceAll(
-          ' file-nav-item-active',
-          '',
-        );
-        final isActive = link.getAttribute('data-file-index') == '$nextIndex';
-        link.setAttribute(
-          'class',
-          '$baseClass${isActive ? ' file-nav-item-active' : ''}',
-        );
-      }
+      setActiveFile(nextIndex);
     }
 
-    main.addEventListener('scroll', ((web.Event _) => updateActiveFile()).toJS);
+    int? navigationTargetIndex;
+    for (var i = 0; i < links.length; i++) {
+      final link = links.item(i) as web.HTMLAnchorElement;
+      link.addEventListener(
+        'click',
+        ((web.Event event) {
+          final fileIndex = int.tryParse(
+            link.getAttribute('data-file-index') ?? '',
+          );
+          if (fileIndex == null) return;
+          final target = outputElement.querySelector(
+            '#${_fileAnchorId(fileIndex)}',
+          );
+          if (target == null) return;
+
+          event.preventDefault();
+          navigationTargetIndex = fileIndex;
+          setActiveFile(fileIndex);
+          target.scrollIntoView(
+            web.ScrollIntoViewOptions(
+              behavior: 'instant',
+              block: 'start',
+              inline: 'nearest',
+            ),
+          );
+          web.window.history.replaceState(
+            null,
+            '',
+            '#${_fileAnchorId(fileIndex)}',
+          );
+        }).toJS,
+      );
+    }
+
+    void releaseNavigationTarget() {
+      navigationTargetIndex = null;
+    }
+
+    for (final eventName in ['wheel', 'touchstart', 'pointerdown']) {
+      main.addEventListener(
+        eventName,
+        ((web.Event _) {
+          releaseNavigationTarget();
+        }).toJS,
+      );
+    }
+
+    var trackingFramePending = false;
+    void scheduleActiveFileUpdate() {
+      if (trackingFramePending) return;
+      trackingFramePending = true;
+      web.window.requestAnimationFrame(
+        ((num _) {
+          trackingFramePending = false;
+          final navigationTarget = navigationTargetIndex;
+          if (navigationTarget != null) {
+            setActiveFile(navigationTarget);
+            return;
+          }
+          updateActiveFile();
+        }).toJS,
+      );
+    }
+
+    main.addEventListener(
+      'scroll',
+      ((web.Event _) {
+        scheduleActiveFileUpdate();
+      }).toJS,
+    );
   }
 
   /// Clears the local reviewer session and returns to the sign-in screen.
