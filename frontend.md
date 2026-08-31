@@ -98,6 +98,11 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
 
 ## Navigation and performance standards
 
+Performance is part of the product contract. The expected loading-state order
+is: **fresh content**, **cached content while revalidating**, **layout-matched
+skeleton**, then **scoped error state**. Do not jump directly to a blocking
+loader when a less disruptive state is possible.
+
 - Same-origin application links use the History API router in
   `app/lib/app_router.dart`. Do not assign `window.location.href` for queue,
   profile, onboarding, scope, or review navigation. OAuth redirects and truly
@@ -121,6 +126,50 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
 - Browser QA for navigation must cover internal links plus browser Back and
   Forward. The `data-route-render-count` attribute on `#output` should increase
   across those transitions; resetting to `1` indicates a full page reload.
+
+### Frontend definition of done
+
+Complete this checklist for every PR that changes browser behavior or visual
+UI. Copy the relevant checks into the PR description with the verification
+evidence. An item may be marked not applicable only with a short reason.
+
+- [ ] Internal queue, profile, onboarding, scope, and review links stay in the
+  same browser runtime; OAuth and external links remain native navigations.
+- [ ] Browser Back and Forward restore the correct route, query parameters,
+  selected scope, and visible data without a page crash or redirect flash.
+- [ ] The current shell remains visible during navigation. No app route shows
+  a blank canvas, brand-only loader, or full-page spinner.
+- [ ] Cached data renders immediately when valid; background refresh does not
+  clear usable content or reset local interaction state.
+- [ ] New caches are keyed by authenticated user where appropriate, have an
+  explicit freshness lifetime, deduplicate in-flight requests, and are updated
+  or invalidated after mutations and explicit refreshes.
+- [ ] Independent requests start concurrently. The route does not create an
+  avoidable serial chain of auth, profile, entitlement, workspace, and content
+  requests.
+- [ ] Route-specific libraries, large assets, and analysis runtimes are lazy
+  loaded and are absent from routes that do not use them.
+- [ ] Loading, success, empty, error, hover, and updated-data states keep stable
+  dimensions and do not overlap, overflow, or cause avoidable layout shift.
+- [ ] The feature works at desktop and 390 px mobile widths with keyboard
+  navigation, visible focus, accessible status text, and reduced motion.
+- [ ] `dart analyze`, `dart test`, and a release web build pass.
+- [ ] Browser QA covers first load, cached return navigation, Back/Forward,
+  slow or failed network behavior, and confirms no new console errors.
+
+### Review guardrails
+
+- Do not introduce a page-level spinner to solve a component-level loading
+  problem.
+- Do not trade correctness for perceived speed: stale data must remain bounded
+  by the documented TTL and explicit refresh must bypass the cache.
+- Do not cache one user's profile, entitlement, private repository list, or PR
+  data under another user's session.
+- Do not add eager startup work without measuring which route needs it.
+- Do not use artificial delays, fake progress, or invented status data to make
+  a transition appear active.
+- When a new backend call is required, define its loading, cached, empty, error,
+  retry, and invalidation behavior before wiring it into a page.
 
 ## Pull request feed contracts
 

@@ -14,6 +14,36 @@ A standalone review workspace — its own UI, not a GitHub-page overlay — wher
 
 Software engineers and tech leads reviewing PRs, especially (eventually) AI-assisted ones — though v0 doesn't yet build AI-context capture; that's a later phase.
 
+## Product experience invariants
+
+These are product requirements, not optional polish. A frontend change that
+breaks one of them is incomplete even when its feature logic works.
+
+1. **Navigation feels immediate.** Internal workspace navigation stays in the
+   current browser runtime, preserves the application shell, supports browser
+   Back/Forward, and never restarts authentication just to change views.
+2. **Loading preserves context.** Prefer cached content, then cached content
+   with a quiet refresh indicator, then a layout-matched skeleton. A blank
+   canvas or full-page spinner is not an acceptable app-route loading state.
+3. **Network work is deliberate.** Independent requests run concurrently,
+   duplicate requests are coalesced, user-scoped data is cached only under the
+   authenticated user id, and mutations update or invalidate affected caches.
+4. **Heavy work is route-scoped.** Dependencies and data needed only by PR
+   review must not delay the landing page, onboarding, queue, or profile.
+5. **Layout remains stable.** Loading, empty, error, hover, and updated-data
+   states keep control and panel dimensions stable and do not cause avoidable
+   content shifts.
+6. **Fast paths remain accessible.** Keyboard navigation, visible focus,
+   reduced-motion preferences, readable status announcements, and responsive
+   behavior are part of the same feature, not deferred cleanup.
+7. **Performance regressions block merge.** Frontend PRs must complete the
+   verification checklist in `frontend.md`, including internal links,
+   Back/Forward, cached return navigation, slow-loading states, and console
+   errors.
+
+The detailed implementation contract and frontend definition of done live in
+`frontend.md` under **Navigation and performance standards**.
+
 ## Features
 
 ### v0 — status
@@ -51,6 +81,10 @@ Software engineers and tech leads reviewing PRs, especially (eventually) AI-assi
 ## Process
 
 Feature work goes through a real branch + GitHub PR (not straight to `master`) — started with step 5. Doubles as realistic test data for the app itself, on top of the fixture PR (#1). Before asking to merge a feature PR, write a plain-language explainer to `docs/changes/NNNN-short-name.md` on that same branch (what changed, why, how it fits together, what was actually tested) — so review isn't blind. Docs/process files (this one, `PROGRESS.md`, `CLAUDE.md`) still commit directly to `master`.
+
+Every PR that changes `app/` must also satisfy the frontend definition of done
+in `frontend.md`. Reviewers should treat an unchecked performance, loading,
+responsive, or navigation item as unfinished work rather than a follow-up.
 
 ## Architecture & tech stack
 
