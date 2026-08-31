@@ -44,4 +44,3 @@ fi
 # Vercel Hobby. CI authenticates through VERCEL_TOKEN; local runs use either
 # that variable or the developer's existing Vercel CLI login.
 npx --yes vercel@59.10.0 "${args[@]}"
-
