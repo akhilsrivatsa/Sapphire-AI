@@ -66,7 +66,7 @@ class Section {
   /// What kind of code this section touches, if classification could work
   /// it out -- 'function' | 'class' | 'variable' | 'branch' | 'loop' | null
   /// (not determined). A best-effort label, not a guarantee.
-  final String? codeKind;
+  String? codeKind;
 
   /// Ids of other sections in this same PR that plausibly relate to this
   /// one -- e.g. a changed function and a call site that uses it, both

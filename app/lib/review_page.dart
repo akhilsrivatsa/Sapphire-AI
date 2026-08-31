@@ -238,7 +238,6 @@ class ReviewPage {
 
     final Map<String, String> sectionIdByStableId;
     final Map<String, ReviewStatus> savedState;
-    Map<String, SectionCodeContext> codeContextByStableId;
     Map<String, AgentContext> agentContextByStableId;
     String? pullRequestId;
     if (persistReviewState) {
@@ -269,19 +268,6 @@ class ReviewPage {
     }
 
     try {
-      codeContextByStableId = await analyzeChangedFiles(
-        files,
-        chunksByFilePath,
-      );
-    } catch (e) {
-      // Best-effort feature -- classification/relationship data is a
-      // labeling aid, not something the rest of the review flow depends
-      // on, so a failure here shouldn't block showing the PR at all.
-      web.console.error('Code classification failed: $e'.toJS);
-      codeContextByStableId = {};
-    }
-
-    try {
       // Real PRs with persistence on read from Supabase -- real access
       // control, not a git file anyone with repo access can read
       // forever. Preview mode has no pull_request_id to key off (it
@@ -302,7 +288,6 @@ class ReviewPage {
       final stableId = entry.key;
       final chunk = entry.value;
       final sectionId = sectionIdByStableId[stableId]!;
-      final codeContext = codeContextByStableId[stableId];
       _sections.add(
         Section(
           id: sectionId,
@@ -310,10 +295,6 @@ class ReviewPage {
           startLine: chunk.startLine,
           endLine: chunk.endLine,
           isSimple: chunk.isSimple,
-          codeKind: codeContext?.kind,
-          relatedSectionIds: codeContext?.relatedStableIds
-              .map((id) => sectionIdByStableId[id]!)
-              .toSet(),
           status: savedState[sectionId], // null if this section hasn't been reviewed before
         ),
       );
@@ -325,6 +306,56 @@ class ReviewPage {
     }
 
     _render();
+    unawaited(
+      _loadCodeClassification(
+        files: files,
+        chunksByFilePath: chunksByFilePath,
+        sectionIdByStableId: sectionIdByStableId,
+      ),
+    );
+  }
+
+  Future<void> _loadCodeClassification({
+    required List<ChangedFile> files,
+    required Map<String, List<DiffChunk>> chunksByFilePath,
+    required Map<String, String> sectionIdByStableId,
+  }) async {
+    try {
+      final contexts = await analyzeChangedFiles(files, chunksByFilePath);
+      if (contexts.isEmpty) return;
+      final sectionsById = {
+        for (final section in _sections) section.id: section,
+      };
+      for (final entry in contexts.entries) {
+        final sectionId = sectionIdByStableId[entry.key];
+        final section = sectionId == null ? null : sectionsById[sectionId];
+        if (section == null) continue;
+        section.codeKind = entry.value.kind;
+        section.relatedSectionIds
+          ..clear()
+          ..addAll(
+            entry.value.relatedStableIds
+                .map((stableId) => sectionIdByStableId[stableId])
+                .whereType<String>(),
+          );
+      }
+      if (_showChangeRequestForm || _showMergeConfirmation) return;
+      _renderPreservingScroll();
+    } catch (error) {
+      web.console.error('Code classification failed: $error'.toJS);
+    }
+  }
+
+  void _renderPreservingScroll() {
+    final currentMain =
+        outputElement.querySelector('.main-content') as web.HTMLElement?;
+    final mainScrollTop = currentMain?.scrollTop ?? 0;
+    final pageScrollTop = web.window.scrollY;
+    _render();
+    final nextMain =
+        outputElement.querySelector('.main-content') as web.HTMLElement?;
+    if (nextMain != null) nextMain.scrollTop = mainScrollTop;
+    web.window.scrollTo(web.ScrollToOptions(left: 0, top: pageScrollTop));
   }
 
   /// Shows a centered, full-page message — used for loading/error states

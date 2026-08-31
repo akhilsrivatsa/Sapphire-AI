@@ -23,6 +23,9 @@ write to an integration instead of the reviewing human.
   an explicit merge confirmation.
 - The control panel loads in parallel and replaces only its own DOM content, so
   it does not delay changed files, rebuild the diff, or reset scroll position.
+- Gemini structural classification now runs after the first diff render and
+  preserves scroll when its labels arrive; a slow model response can no longer
+  hold the hosted PR route on "Loading changed files."
 
 ## Authentication change
 

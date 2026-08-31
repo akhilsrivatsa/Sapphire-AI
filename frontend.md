@@ -135,6 +135,9 @@ loader when a less disruptive state is possible.
   runtime this rule originally targeted was removed 2026-08-31, in favor of an
   LLM-first approach to code understanding — see `BACKEND.md`. Keeping the
   rule for whatever heavy dependency comes next.)
+- Best-effort LLM classification starts only after the diff is visible and
+  enriches the current review in place. It must never keep a PR route on its
+  loading shell or reset the reviewer's scroll position when it completes.
 - Cached workspace data may render immediately while freshness is checked.
   Explicit user refresh actions bypass or invalidate the short-lived cache.
 - Browser QA for navigation must cover internal links plus browser Back and
