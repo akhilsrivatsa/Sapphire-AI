@@ -80,6 +80,10 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
   review-state changes do not shift the layout.
 - Use native controls with clear labels, keyboard focus, and meaningful empty
   or error states. Icon-only controls require an accessible name and tooltip.
+- Searchable selectors must update visibly on every keystroke, rank exact and
+  close matches ahead of weaker matches, expose a live result count, and let
+  Enter choose the best result. A `hidden` result must not remain visible due
+  to component display styles.
 - Do not nest cards. Use full-width bands for page structure and cards only for
   repeated PR or review items where a boundary is useful.
 - At 390 px, page-level horizontal overflow is not allowed. Code and dense

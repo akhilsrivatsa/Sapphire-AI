@@ -3269,6 +3269,15 @@ pre.diff div {
   text-align: left;
 }
 
+.repository-menu-option[hidden] {
+  display: none;
+}
+
+.repository-menu-option-best:not([aria-selected='true']) {
+  border-color: #dbeaf3;
+  background: #f7fbfd;
+}
+
 .repository-menu-option:hover,
 .repository-menu-option:focus-visible {
   border-color: #cfe2ef;
