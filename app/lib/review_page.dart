@@ -11,8 +11,10 @@ import 'agent_context_manifest.dart';
 import 'agent_context_supabase.dart';
 import 'auth.dart';
 import 'brand.dart';
+import 'code_classification.dart';
 import 'demo_review.dart';
 import 'diff.dart';
+import 'explain_block.dart';
 import 'models.dart';
 import 'navigation_routes.dart';
 import 'persistence.dart';
@@ -64,7 +66,37 @@ class ReviewPage {
 
   AgentContextFilter _agentContextFilter = AgentContextFilter.all;
 
+  /// Which kind of code to narrow the queue to (from structural
+  /// classification -- `function` / `class` / `variable` / `branch` /
+  /// `loop`), or null for "every kind". Applies together with
+  /// [_agentContextFilter], not instead of it -- both are independent
+  /// facets of the same list.
+  String? _codeKindFilter;
+
   String? _openAgentContextSectionId;
+
+  /// Every changed file in this PR -- kept around (not just a local
+  /// variable in [load]) so an "explain this block" click can look up and
+  /// lazily fetch that one file's real content on demand, rather than
+  /// eagerly fetching every file's content up front.
+  List<ChangedFile> _files = [];
+  final ExplainBlockClient _explainBlockClient = const ExplainBlockClient();
+
+  /// Cached "explain this block" results, by section id -- fetched once
+  /// per section and kept for the rest of this page view (re-opening the
+  /// panel doesn't refetch). A variable-trace follow-up request replaces
+  /// the cached result for that section with one that also carries a
+  /// [ExplainBlockResult.stateTrace].
+  final Map<String, ExplainBlockResult> _explainResultsBySectionId = {};
+  final Set<String> _explainLoadingSectionIds = {};
+  final Map<String, String> _explainErrorsBySectionId = {};
+
+  /// Which sections currently have their "explain this block" panel open
+  /// -- more than one can be open at once, unlike the single-drawer agent
+  /// context panel, since these are small inline panels, not a page-wide
+  /// side drawer.
+  final Set<String> _openExplainSectionIds = {};
+
   String? _accountError;
   TrialEntitlement? _entitlement;
   UserProfile? _profile;
@@ -165,6 +197,8 @@ class ReviewPage {
       return;
     }
 
+    _files = files;
+
     final chunksByStableId = <String, DiffChunk>{};
     for (final file in files) {
       if (file.path == agentContextManifestPath) continue;
@@ -188,6 +222,7 @@ class ReviewPage {
 
     final Map<String, String> sectionIdByStableId;
     final Map<String, ReviewStatus> savedState;
+    Map<String, SectionCodeContext> codeContextByStableId;
     Map<String, AgentContext> agentContextByStableId;
     String? pullRequestId;
     if (persistReviewState) {
@@ -218,6 +253,19 @@ class ReviewPage {
     }
 
     try {
+      codeContextByStableId = await analyzeChangedFiles(
+        files,
+        chunksByFilePath,
+      );
+    } catch (e) {
+      // Best-effort feature -- classification/relationship data is a
+      // labeling aid, not something the rest of the review flow depends
+      // on, so a failure here shouldn't block showing the PR at all.
+      web.console.error('Code classification failed: $e'.toJS);
+      codeContextByStableId = {};
+    }
+
+    try {
       // Real PRs with persistence on read from Supabase -- real access
       // control, not a git file anyone with repo access can read
       // forever. Preview mode has no pull_request_id to key off (it
@@ -238,6 +286,7 @@ class ReviewPage {
       final stableId = entry.key;
       final chunk = entry.value;
       final sectionId = sectionIdByStableId[stableId]!;
+      final codeContext = codeContextByStableId[stableId];
       _sections.add(
         Section(
           id: sectionId,
@@ -245,6 +294,10 @@ class ReviewPage {
           startLine: chunk.startLine,
           endLine: chunk.endLine,
           isSimple: chunk.isSimple,
+          codeKind: codeContext?.kind,
+          relatedSectionIds: codeContext?.relatedStableIds
+              .map((id) => sectionIdByStableId[id]!)
+              .toSet(),
           status: savedState[sectionId], // null if this section hasn't been reviewed before
         ),
       );
@@ -430,6 +483,10 @@ class ReviewPage {
             _agentContextFilter,
           ),
         )
+        .where(
+          (section) =>
+              _codeKindFilter == null || section.codeKind == _codeKindFilter,
+        )
         .toList();
     final allFilePaths = _filePathsFor(_sections);
     final visibleFilePaths = _filePathsFor(visibleSections);
@@ -569,6 +626,7 @@ class ReviewPage {
     _attachButtonListeners();
     _attachGroupToggleListeners();
     _attachAgentContextListeners();
+    _attachExplainListeners();
     _attachFilterListeners();
     _attachReviewerAccountListeners();
     _attachFileTrackingListeners();
@@ -667,6 +725,29 @@ class ReviewPage {
         buffer.writeln(
           '<button class="context-filter${selected ? ' context-filter-active' : ''}" '
           'data-filter="${filter.value}" aria-pressed="$selected">${filter.label}</button>',
+        );
+      }
+      buffer.writeln('</div>');
+    }
+    if (_sections.any((s) => s.codeKind != null)) {
+      buffer.writeln(
+        '<div class="context-filters" role="group" aria-label="Filter by code kind">',
+      );
+      const kindLabels = {
+        null: 'All kinds',
+        'function': 'Functions',
+        'class': 'Classes',
+        'variable': 'Variables',
+        'branch': 'Branches',
+        'loop': 'Loops',
+      };
+      for (final kind
+          in const [null, 'function', 'class', 'variable', 'branch', 'loop']) {
+        final selected = kind == _codeKindFilter;
+        final label = kindLabels[kind]!;
+        buffer.writeln(
+          '<button class="context-filter${selected ? ' context-filter-active' : ''}" '
+          'data-kind-filter="${kind ?? 'all'}" aria-pressed="$selected">$label</button>',
         );
       }
       buffer.writeln('</div>');
@@ -833,6 +914,11 @@ class ReviewPage {
     if (section.isSimple) {
       buffer.writeln('<span class="simple-badge">quick</span>');
     }
+    if (section.codeKind != null) {
+      buffer.writeln(
+        '<span class="kind-badge kind-badge-${section.codeKind}">${section.codeKind}</span>',
+      );
+    }
     if (agentContext != null) {
       buffer.writeln(
         '<span class="provenance-badge provenance-${agentContext.provenance.value}">'
@@ -851,8 +937,19 @@ class ReviewPage {
         '<span class="agent-context-pulse"></span>Agent context</button>',
       );
     }
+    final explainOpen = _openExplainSectionIds.contains(section.id);
+    buffer.writeln(
+      '<button class="explain-btn${explainOpen ? ' explain-btn-active' : ''}" '
+      'data-explain-section-id="${section.id}" aria-expanded="$explainOpen">Explain</button>',
+    );
     buffer.writeln('</div>');
+    if (section.relatedSectionIds.isNotEmpty) {
+      buffer.writeln(_renderRelatedLinks(section.relatedSectionIds));
+    }
     buffer.writeln('<pre class="diff">${_renderDiffLines(diffText)}</pre>');
+    if (explainOpen) {
+      buffer.writeln(_renderExplainPanel(section));
+    }
     buffer.writeln('<div class="section-actions">');
     if (section.isSimple && section.status == null) {
       // One-click shortcut for trivial sections — skips picking through the
@@ -1061,6 +1158,96 @@ class ReviewPage {
     }
   }
 
+  /// Wires the "Explain" button, its retry action, and the per-variable
+  /// trace buttons inside an open explain panel.
+  void _attachExplainListeners() {
+    final explainButtons = outputElement.querySelectorAll('button.explain-btn');
+    for (var i = 0; i < explainButtons.length; i++) {
+      final button = explainButtons.item(i) as web.HTMLButtonElement;
+      final sectionId = button.getAttribute('data-explain-section-id')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          final opening = !_openExplainSectionIds.contains(sectionId);
+          if (opening) {
+            _openExplainSectionIds.add(sectionId);
+            if (!_explainResultsBySectionId.containsKey(sectionId)) {
+              unawaited(_fetchExplanation(sectionId));
+            }
+          } else {
+            _openExplainSectionIds.remove(sectionId);
+          }
+          _render();
+        }).toJS,
+      );
+    }
+
+    final retryButtons = outputElement.querySelectorAll('button.explain-retry');
+    for (var i = 0; i < retryButtons.length; i++) {
+      final button = retryButtons.item(i) as web.HTMLButtonElement;
+      final sectionId = button.getAttribute('data-explain-section-id')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) => unawaited(_fetchExplanation(sectionId))).toJS,
+      );
+    }
+
+    final traceButtons = outputElement.querySelectorAll(
+      'button.explain-trace-btn',
+    );
+    for (var i = 0; i < traceButtons.length; i++) {
+      final button = traceButtons.item(i) as web.HTMLButtonElement;
+      final sectionId = button.getAttribute('data-explain-section-id')!;
+      final variableName = button.getAttribute('data-variable-name')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) => unawaited(
+          _fetchExplanation(sectionId, variableName: variableName),
+        )).toJS,
+      );
+    }
+  }
+
+  /// Fetches (or re-fetches, for a variable-trace follow-up) an
+  /// explanation for one section. Resolves that section's file content
+  /// lazily -- only when a reviewer actually asks, never up front for
+  /// every file, per this feature's on-demand-only rule.
+  Future<void> _fetchExplanation(String sectionId, {String? variableName}) async {
+    final section = _sections.firstWhere((s) => s.id == sectionId);
+    _explainLoadingSectionIds.add(sectionId);
+    _explainErrorsBySectionId.remove(sectionId);
+    _render();
+
+    try {
+      final file = _files.firstWhere(
+        (f) => f.path == section.filePath,
+        orElse: () => throw StateError('file not found'),
+      );
+      final content = await resolveRawContent(file);
+      if (content == null) {
+        throw const ExplainBlockUnavailable(
+          'This file\'s content could not be loaded.',
+        );
+      }
+      final result = await _explainBlockClient.explain(
+        filePath: section.filePath,
+        content: content,
+        startLine: section.startLine,
+        endLine: section.endLine,
+        variableName: variableName,
+      );
+      _explainResultsBySectionId[sectionId] = result;
+    } on ExplainBlockUnavailable catch (e) {
+      _explainErrorsBySectionId[sectionId] = e.message;
+    } catch (_) {
+      _explainErrorsBySectionId[sectionId] =
+          'Could not get an explanation right now.';
+    } finally {
+      _explainLoadingSectionIds.remove(sectionId);
+      _render();
+    }
+  }
+
   /// Wires the segmented queue filters and the empty-state reset button.
   void _attachFilterListeners() {
     final filterButtons = outputElement.querySelectorAll('button[data-filter]');
@@ -1078,6 +1265,22 @@ class ReviewPage {
         }).toJS,
       );
     }
+
+    final kindFilterButtons = outputElement.querySelectorAll(
+      'button[data-kind-filter]',
+    );
+    for (var i = 0; i < kindFilterButtons.length; i++) {
+      final button = kindFilterButtons.item(i) as web.HTMLButtonElement;
+      final kindValue = button.getAttribute('data-kind-filter')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          _codeKindFilter = kindValue == 'all' ? null : kindValue;
+          _closeOpenDrawerIfNowFiltered();
+          _render();
+        }).toJS,
+      );
+    }
   }
 
   /// Closes the open agent-context drawer if the section it belongs to
@@ -1086,11 +1289,11 @@ class ReviewPage {
   void _closeOpenDrawerIfNowFiltered() {
     final openSectionId = _openAgentContextSectionId;
     if (openSectionId == null) return;
+    final openSection = _sections.firstWhere((s) => s.id == openSectionId);
     final openContext = _agentContextBySectionId[openSectionId];
-    final stillMatches = matchesAgentContextFilter(
-      openContext,
-      _agentContextFilter,
-    );
+    final stillMatches =
+        matchesAgentContextFilter(openContext, _agentContextFilter) &&
+        (_codeKindFilter == null || openSection.codeKind == _codeKindFilter);
     if (!stillMatches) {
       _openAgentContextSectionId = null;
     }
@@ -1298,6 +1501,94 @@ class ReviewPage {
     }
     flushGroup();
 
+    return buffer.toString();
+  }
+
+  /// Renders the on-demand "explain this block" panel for one section --
+  /// a loading state while the request is in flight, an error with a
+  /// retry action if it failed, or the explanation plus (once loaded)
+  /// clickable variable chips that fetch a concrete state trace for
+  /// whichever one the reviewer asks about.
+  String _renderExplainPanel(Section section) {
+    final buffer = StringBuffer('<div class="explain-panel">');
+
+    if (_explainLoadingSectionIds.contains(section.id)) {
+      buffer.writeln(
+        '<div class="explain-loading"><span class="spinner-small"></span>Explaining…</div>',
+      );
+      buffer.writeln('</div>');
+      return buffer.toString();
+    }
+
+    final error = _explainErrorsBySectionId[section.id];
+    if (error != null) {
+      buffer.writeln(
+        '<p class="explain-error">${_escapeHtml(error)} '
+        '<button class="explain-retry" data-explain-section-id="${section.id}">Try again</button></p>',
+      );
+      buffer.writeln('</div>');
+      return buffer.toString();
+    }
+
+    final result = _explainResultsBySectionId[section.id];
+    if (result == null) {
+      buffer.writeln('</div>');
+      return buffer.toString();
+    }
+
+    buffer.writeln(
+      '<p class="explain-text">${_escapeHtml(result.explanation)}</p>',
+    );
+    if (result.notableVariables.isNotEmpty) {
+      buffer.writeln('<div class="explain-variables"><span>Trace a variable:</span>');
+      for (final variable in result.notableVariables) {
+        final active = result.stateTrace?.variableName == variable;
+        buffer.writeln(
+          '<button class="explain-trace-btn${active ? ' explain-trace-btn-active' : ''}" '
+          'data-explain-section-id="${section.id}" data-variable-name="${_escapeHtml(variable)}">'
+          '${_escapeHtml(variable)}</button>',
+        );
+      }
+      buffer.writeln('</div>');
+    }
+
+    final trace = result.stateTrace;
+    if (trace != null) {
+      buffer.writeln(
+        '<div class="explain-trace"><h4>How `${_escapeHtml(trace.variableName)}` changes</h4>',
+      );
+      for (final example in trace.examples) {
+        buffer.writeln(
+          '<div class="explain-trace-example"><strong>${_escapeHtml(example.scenario)}</strong><ol>',
+        );
+        for (final step in example.steps) {
+          buffer.writeln('<li>${_escapeHtml(step)}</li>');
+        }
+        buffer.writeln('</ol></div>');
+      }
+      buffer.writeln('</div>');
+    }
+
+    buffer.writeln('</div>');
+    return buffer.toString();
+  }
+
+  /// Renders clickable chips for sections that plausibly relate to this
+  /// one (a definition and its within-diff usages) -- clicking one jumps
+  /// straight to it, using the section-level anchor ids set in
+  /// [_renderSection]. A guess to help pick review order, not a
+  /// guarantee, so it's labeled "may relate to" rather than stated
+  /// flatly.
+  String _renderRelatedLinks(Set<String> relatedSectionIds) {
+    final buffer = StringBuffer();
+    buffer.writeln('<div class="related-links">May relate to: ');
+    for (final relatedId in relatedSectionIds) {
+      final related = _sections.firstWhere((s) => s.id == relatedId);
+      buffer.writeln(
+        '<a href="#section-$relatedId" class="related-chip">${_escapeHtml(_basename(related.filePath))}</a>',
+      );
+    }
+    buffer.writeln('</div>');
     return buffer.toString();
   }
 

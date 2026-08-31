@@ -1,0 +1,82 @@
+/// One concrete example scenario tracing a variable's value step by step,
+/// e.g. "amount = '  '" -> ["starts as the raw request string", "after
+/// .trim() becomes ''", "the empty check throws before reaching the
+/// gateway"].
+class StateTraceExample {
+  final String scenario;
+  final List<String> steps;
+
+  const StateTraceExample({required this.scenario, required this.steps});
+}
+
+/// A variable-state trace for one variable, requested explicitly by name
+/// -- concrete example scenarios, not an abstract description of "how it
+/// changes".
+class StateTrace {
+  final String variableName;
+  final List<StateTraceExample> examples;
+
+  const StateTrace({required this.variableName, required this.examples});
+}
+
+/// The result of asking to explain one selected block. [notableVariables]
+/// lists names worth tracing further; [stateTrace] is only present when
+/// the request specifically asked about one of them.
+class ExplainBlockResult {
+  final String explanation;
+  final List<String> notableVariables;
+  final StateTrace? stateTrace;
+
+  const ExplainBlockResult({
+    required this.explanation,
+    required this.notableVariables,
+    this.stateTrace,
+  });
+}
+
+/// Parses `explain-block`'s JSON response. Kept free of any
+/// Supabase/browser import so it's unit-testable against a fixture
+/// response without a real network call -- same pattern as
+/// `code_classification_contract.dart` and `pull_request_feed_contract.dart`.
+ExplainBlockResult parseExplainBlockResult(Map<String, dynamic> json) {
+  final explanation = json['explanation'];
+  if (explanation is! String) {
+    throw const FormatException('Expected a string "explanation".');
+  }
+
+  final rawNotable = json['notableVariables'];
+  final notableVariables = rawNotable is List
+      ? rawNotable.whereType<String>().toList()
+      : <String>[];
+
+  final rawTrace = json['stateTrace'];
+  StateTrace? stateTrace;
+  if (rawTrace is Map<String, dynamic>) {
+    final variableName = rawTrace['variableName'];
+    final rawExamples = rawTrace['examples'];
+    if (variableName is String && rawExamples is List) {
+      stateTrace = StateTrace(
+        variableName: variableName,
+        examples: rawExamples
+            .whereType<Map<String, dynamic>>()
+            .map(_parseExample)
+            .toList(),
+      );
+    }
+  }
+
+  return ExplainBlockResult(
+    explanation: explanation,
+    notableVariables: notableVariables,
+    stateTrace: stateTrace,
+  );
+}
+
+StateTraceExample _parseExample(Map<String, dynamic> json) {
+  final scenario = json['scenario'];
+  final rawSteps = json['steps'];
+  return StateTraceExample(
+    scenario: scenario is String ? scenario : '',
+    steps: rawSteps is List ? rawSteps.whereType<String>().toList() : [],
+  );
+}
