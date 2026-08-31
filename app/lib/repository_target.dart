@@ -7,16 +7,20 @@ class RepositoryTarget {
 
   String get slug => '$owner/$repo';
 
-  /// Uses query parameters only when both repository components are present.
-  /// Partial or blank input falls back as one unit, avoiding mixed targets.
-  factory RepositoryTarget.fromQuery(
-    Map<String, String> params, {
-    required RepositoryTarget fallback,
-  }) {
+  /// Reads a repository from query parameters, only when both components
+  /// are present -- partial or blank input is treated as absent entirely,
+  /// avoiding a mixed target built from one real component and a guess.
+  ///
+  /// Returns null rather than falling back to any hardcoded repository:
+  /// a hardcoded default inevitably goes stale (wrong on day one, or
+  /// correct until whatever it pointed at gets renamed) -- an explicit
+  /// "no repository selected" state that prompts for one is more honest
+  /// than silently guessing.
+  static RepositoryTarget? fromQuery(Map<String, String> params) {
     final owner = params['owner']?.trim();
     final repo = params['repo']?.trim();
     if (owner == null || owner.isEmpty || repo == null || repo.isEmpty) {
-      return fallback;
+      return null;
     }
     return RepositoryTarget(owner: owner, repo: repo);
   }

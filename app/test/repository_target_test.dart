@@ -2,37 +2,29 @@ import 'package:diffstate/repository_target.dart';
 import 'package:test/test.dart';
 
 void main() {
-  const fallback = RepositoryTarget(
-    owner: 'default-owner',
-    repo: 'default-repo',
-  );
-
   test('uses the complete repository supplied by the dashboard URL', () {
     final target = RepositoryTarget.fromQuery({
       'owner': 'acme',
       'repo': 'payments',
-    }, fallback: fallback);
+    });
 
-    expect(target.owner, 'acme');
-    expect(target.repo, 'payments');
-    expect(target.slug, 'acme/payments');
+    expect(target?.owner, 'acme');
+    expect(target?.repo, 'payments');
+    expect(target?.slug, 'acme/payments');
   });
 
-  test('does not mix a partial query with the default repository', () {
-    final target = RepositoryTarget.fromQuery({
-      'owner': 'acme',
-    }, fallback: fallback);
+  test('returns null for a partial query rather than guessing a repository', () {
+    final target = RepositoryTarget.fromQuery({'owner': 'acme'});
 
-    expect(target.owner, fallback.owner);
-    expect(target.repo, fallback.repo);
+    expect(target, isNull);
   });
 
-  test('ignores blank repository query values', () {
+  test('treats a blank repository value the same as a missing one', () {
     final target = RepositoryTarget.fromQuery({
       'owner': ' ',
       'repo': 'payments',
-    }, fallback: fallback);
+    });
 
-    expect(target.slug, fallback.slug);
+    expect(target, isNull);
   });
 }
