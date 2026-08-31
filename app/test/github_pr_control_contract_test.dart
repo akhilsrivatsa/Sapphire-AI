@@ -1,0 +1,156 @@
+import 'package:diffstate/github_pr_control_contract.dart';
+import 'package:test/test.dart';
+
+void main() {
+  test('parses a live GitHub pull request control snapshot', () {
+    final snapshot = parseGitHubPullRequestSnapshot({
+      'snapshot': {
+        'pullRequest': {
+          'number': 42,
+          'title': 'Add merge center',
+          'url': 'https://github.com/acme/product/pull/42',
+          'state': 'open',
+          'draft': false,
+          'merged': false,
+          'authorLogin': 'akhil',
+          'headSha': 'a' * 40,
+          'headRef': 'feature/merge-center',
+          'baseRef': 'main',
+          'mergeable': true,
+          'mergeableState': 'clean',
+          'rebaseable': true,
+          'autoMergeEnabled': false,
+          'updatedAt': '2026-08-31T10:00:00Z',
+        },
+        'repository': {
+          'private': true,
+          'url': 'https://github.com/acme/product',
+          'mergeMethods': ['squash', 'merge'],
+        },
+        'viewer': {
+          'login': 'bharath',
+          'permission': 'maintain',
+          'writeScopeGranted': true,
+          'canReview': true,
+          'canMerge': true,
+          'canUpdateBranch': true,
+        },
+        'gates': [
+          {
+            'name': 'build',
+            'state': 'success',
+            'description': 'Build passed',
+            'detailsUrl': 'https://github.com/acme/product/actions/1',
+            'required': true,
+            'source': 'check',
+          },
+        ],
+        'gateRequirementsKnown': true,
+        'reviews': [
+          {
+            'login': 'reviewer',
+            'avatarUrl': null,
+            'state': 'approved',
+            'submittedAt': '2026-08-31T10:01:00Z',
+          },
+        ],
+        'requestedReviewers': [],
+        'reviewRequirements': {
+          'requiredApprovals': 1,
+          'approvalCount': 1,
+          'changesRequestedCount': 0,
+          'dismissStaleReviews': true,
+          'requireCodeOwnerReviews': false,
+        },
+        'stack': [
+          {
+            'number': 42,
+            'title': 'Add merge center',
+            'draft': false,
+            'url': 'https://github.com/acme/product/pull/42',
+            'headRef': 'feature/merge-center',
+            'baseRef': 'main',
+            'relation': 'current',
+            'depth': 0,
+          },
+        ],
+        'blockedReasons': [],
+        'installUrl': 'https://github.com/apps/sapphire-ai/installations/new',
+        'fetchedAt': '2026-08-31T10:02:00Z',
+      },
+    });
+
+    expect(snapshot.pullRequest.number, 42);
+    expect(snapshot.viewer.canMerge, isTrue);
+    expect(snapshot.gates.single.state, GitHubGateState.success);
+    expect(snapshot.reviews.single.state, 'approved');
+    expect(snapshot.stack.single.relation, 'current');
+  });
+
+  test('rejects unknown gate states', () {
+    final invalid = _minimalSnapshot();
+    (invalid['snapshot'] as Map)['gates'] = [
+      {
+        'name': 'build',
+        'state': 'mystery',
+        'description': null,
+        'detailsUrl': null,
+        'required': null,
+      },
+    ];
+    expect(
+      () => parseGitHubPullRequestSnapshot(invalid),
+      throwsFormatException,
+    );
+  });
+}
+
+Map<String, Object> _minimalSnapshot() => {
+  'snapshot': {
+    'pullRequest': {
+      'number': 1,
+      'title': 'PR',
+      'url': 'https://example.test/pr/1',
+      'state': 'open',
+      'draft': false,
+      'merged': false,
+      'authorLogin': 'author',
+      'headSha': 'a' * 40,
+      'headRef': 'feature',
+      'baseRef': 'main',
+      'mergeable': null,
+      'mergeableState': 'unknown',
+      'rebaseable': null,
+      'autoMergeEnabled': false,
+      'updatedAt': '2026-08-31T10:00:00Z',
+    },
+    'repository': {
+      'private': false,
+      'url': 'https://example.test',
+      'mergeMethods': ['squash'],
+    },
+    'viewer': {
+      'login': 'reviewer',
+      'permission': 'pull',
+      'writeScopeGranted': false,
+      'canReview': false,
+      'canMerge': false,
+      'canUpdateBranch': false,
+    },
+    'gates': <Object>[],
+    'gateRequirementsKnown': false,
+    'reviews': <Object>[],
+    'requestedReviewers': <Object>[],
+    'reviewRequirements': {
+      'requiredApprovals': null,
+      'approvalCount': 0,
+      'changesRequestedCount': 0,
+      'dismissStaleReviews': null,
+      'requireCodeOwnerReviews': null,
+    },
+    'stack': <Object>[],
+    'blockedReasons': ['GitHub is calculating mergeability.'],
+    'installUrl': 'https://example.test/install',
+    'fetchedAt': '2026-08-31T10:01:00Z',
+  },
+};

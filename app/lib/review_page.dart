@@ -15,6 +15,7 @@ import 'code_classification.dart';
 import 'demo_review.dart';
 import 'diff.dart';
 import 'explain_block.dart';
+import 'github_pr_control.dart';
 import 'models.dart';
 import 'navigation_routes.dart';
 import 'persistence.dart';
@@ -81,6 +82,8 @@ class ReviewPage {
   /// eagerly fetching every file's content up front.
   List<ChangedFile> _files = [];
   final ExplainBlockClient _explainBlockClient = const ExplainBlockClient();
+  final GitHubPullRequestControlClient _pullRequestControlClient =
+      const GitHubPullRequestControlClient();
 
   /// Cached "explain this block" results, by section id -- fetched once
   /// per section and kept for the rest of this page view (re-opening the
@@ -101,6 +104,16 @@ class ReviewPage {
   TrialEntitlement? _entitlement;
   UserProfile? _profile;
   int _activeFileIndex = 0;
+  GitHubPullRequestSnapshot? _pullRequestSnapshot;
+  bool _pullRequestControlLoading = false;
+  String? _pullRequestControlError;
+  bool _pullRequestReconnectRequired = false;
+  String? _pullRequestAction;
+  String? _pullRequestActionNotice;
+  String? _pullRequestActionError;
+  bool _showChangeRequestForm = false;
+  bool _showMergeConfirmation = false;
+  String? _selectedMergeMethod;
 
   ReviewPage({
     required this.owner,
@@ -160,6 +173,9 @@ class ReviewPage {
     }
 
     renderLoadingShell('Loading changed files');
+    if (supabase.auth.currentSession != null) {
+      unawaited(_loadPullRequestControl());
+    }
 
     List<ChangedFile> files;
     try {
@@ -539,6 +555,7 @@ class ReviewPage {
     buffer.writeln('</aside>');
 
     buffer.writeln('<main class="main-content">');
+    buffer.writeln('<div class="review-layout">');
     buffer.writeln('<div class="review-workspace">');
     buffer.writeln(_renderReviewToolbar(visibleSections));
 
@@ -605,6 +622,8 @@ class ReviewPage {
       buffer.writeln('</div>'); // folder-group
     }
     buffer.writeln('</div>'); // review-workspace
+    buffer.writeln(_renderPullRequestControl());
+    buffer.writeln('</div>'); // review-layout
     buffer.writeln('</main>');
 
     if (_openAgentContextSectionId != null) {
@@ -629,7 +648,516 @@ class ReviewPage {
     _attachExplainListeners();
     _attachFilterListeners();
     _attachReviewerAccountListeners();
+    _attachPullRequestControlListeners();
     _attachFileTrackingListeners();
+  }
+
+  String _renderPullRequestControl() =>
+      '<aside id="pull-request-control" class="pull-request-control" '
+      'aria-label="GitHub merge center">${_renderPullRequestControlContents()}</aside>';
+
+  String _renderPullRequestControlContents() {
+    final buffer = StringBuffer();
+    buffer.writeln('<div class="merge-center-header">');
+    buffer.writeln('<div><span>GitHub</span><h2>Merge center</h2></div>');
+    buffer.writeln(
+      '<button id="refresh-pr-control" class="icon-button" type="button" '
+      'title="Refresh GitHub status" aria-label="Refresh GitHub status" '
+      '${_pullRequestControlLoading ? 'disabled' : ''}>&#8635;</button>',
+    );
+    buffer.writeln('</div>');
+
+    if (supabase.auth.currentSession == null) {
+      buffer.writeln(
+        '<div class="merge-center-empty"><strong>Live GitHub status</strong>'
+        '<p>Sign in to load checks, reviews, stack position, and merge actions.</p>'
+        '<button id="connect-pr-control" class="control-primary" type="button">Connect GitHub</button></div>',
+      );
+      return buffer.toString();
+    }
+
+    final snapshot = _pullRequestSnapshot;
+    if (snapshot == null) {
+      if (_pullRequestControlLoading) {
+        buffer.writeln(
+          '<div class="control-loading" aria-live="polite">'
+          '<span class="spinner-small"></span><span>Syncing live gates</span></div>'
+          '<div class="control-skeleton"></div><div class="control-skeleton control-skeleton-short"></div>',
+        );
+      } else {
+        buffer.writeln(
+          '<div class="merge-center-empty"><strong>Status unavailable</strong>'
+          '<p>${_escapeHtml(_pullRequestControlError ?? 'GitHub status could not be loaded.')}</p>'
+          '<button id="${_pullRequestReconnectRequired ? 'connect-pr-control' : 'refresh-pr-control-empty'}" '
+          'class="control-secondary" type="button">'
+          '${_pullRequestReconnectRequired ? 'Reconnect GitHub' : 'Try again'}</button></div>',
+        );
+      }
+      return buffer.toString();
+    }
+
+    final pull = snapshot.pullRequest;
+    final ready = snapshot.viewer.canMerge;
+    final readinessLabel = pull.merged
+        ? 'Merged'
+        : pull.state != 'open'
+        ? 'Closed'
+        : ready
+        ? 'Ready to merge'
+        : pull.mergeable == null
+        ? 'Calculating'
+        : 'Merge blocked';
+    final readinessClass = pull.merged
+        ? 'ready'
+        : ready
+        ? 'ready'
+        : pull.mergeable == null
+        ? 'pending'
+        : 'blocked';
+
+    buffer.writeln('<section class="control-section control-summary">');
+    buffer.writeln(
+      '<a class="control-pr-title" href="${_escapeHtml(pull.url)}" target="_blank" rel="noopener">'
+      '<span>#${pull.number}</span>${_escapeHtml(pull.title)}</a>',
+    );
+    buffer.writeln(
+      '<div class="control-branches"><code>${_escapeHtml(pull.baseRef)}</code>'
+      '<span>&larr;</span><code>${_escapeHtml(pull.headRef)}</code></div>',
+    );
+    buffer.writeln(
+      '<div class="merge-readiness $readinessClass"><i></i><strong>$readinessLabel</strong>'
+      '<span>${_escapeHtml(snapshot.viewer.permission)} access</span></div>',
+    );
+    if (snapshot.blockedReasons.isNotEmpty && !pull.merged) {
+      buffer.writeln('<ul class="merge-blockers">');
+      for (final reason in snapshot.blockedReasons) {
+        buffer.writeln('<li>${_escapeHtml(reason)}</li>');
+      }
+      buffer.writeln('</ul>');
+    }
+    buffer.writeln('</section>');
+
+    buffer.writeln('<section class="control-section">');
+    buffer.writeln(
+      '<div class="control-section-heading"><h3>Checks</h3>'
+      '<span>${snapshot.gates.length}</span></div>',
+    );
+    if (snapshot.gates.isEmpty) {
+      buffer.writeln(
+        '<p class="control-muted">No checks have reported for this commit.</p>',
+      );
+    } else {
+      buffer.writeln('<div class="gate-list">');
+      for (final gate in snapshot.gates) {
+        final state = gate.state.name;
+        final required = gate.required == true
+            ? '<small>Required</small>'
+            : gate.required == false
+            ? '<small>Optional</small>'
+            : '';
+        final content =
+            '<i class="gate-icon gate-$state"></i>'
+            '<span><strong>${_escapeHtml(gate.name)}</strong>'
+            '${gate.description == null ? '' : '<em>${_escapeHtml(gate.description!)}</em>'}</span>$required';
+        if (gate.detailsUrl == null) {
+          buffer.writeln('<div class="gate-item">$content</div>');
+        } else {
+          buffer.writeln(
+            '<a class="gate-item" href="${_escapeHtml(gate.detailsUrl!)}" '
+            'target="_blank" rel="noopener">$content</a>',
+          );
+        }
+      }
+      buffer.writeln('</div>');
+    }
+    if (!snapshot.gateRequirementsKnown) {
+      buffer.writeln(
+        '<p class="control-footnote">Visible checks are live. Required-check rules are not exposed to this installation.</p>',
+      );
+    }
+    buffer.writeln('</section>');
+
+    buffer.writeln('<section class="control-section">');
+    final requirements = snapshot.reviewRequirements;
+    final approvalTarget = requirements.requiredApprovals == null
+        ? '${requirements.approvalCount} approved'
+        : '${requirements.approvalCount}/${requirements.requiredApprovals} approved';
+    buffer.writeln(
+      '<div class="control-section-heading"><h3>Reviews</h3><span>$approvalTarget</span></div>',
+    );
+    final reviewedLogins = snapshot.reviews
+        .map((review) => review.login.toLowerCase())
+        .toSet();
+    if (snapshot.reviews.isEmpty && snapshot.requestedReviewers.isEmpty) {
+      buffer.writeln('<p class="control-muted">No review activity yet.</p>');
+    }
+    for (final review in snapshot.reviews) {
+      buffer.writeln(
+        '<div class="review-state-row">${_reviewerAvatar(review.login, review.avatarUrl)}'
+        '<span><strong>${_escapeHtml(review.login)}</strong><em>${_reviewStateLabel(review.state)}</em></span>'
+        '<i class="review-state-${_escapeHtml(review.state)}"></i></div>',
+      );
+    }
+    for (final reviewer in snapshot.requestedReviewers) {
+      if (reviewedLogins.contains(reviewer.login.toLowerCase())) continue;
+      buffer.writeln(
+        '<div class="review-state-row">${_reviewerAvatar(reviewer.login, reviewer.avatarUrl)}'
+        '<span><strong>${_escapeHtml(reviewer.login)}</strong><em>Review requested</em></span>'
+        '<i class="review-state-pending"></i></div>',
+      );
+    }
+    buffer.writeln('</section>');
+
+    buffer.writeln('<section class="control-section">');
+    buffer.writeln(
+      '<div class="control-section-heading"><h3>Stack</h3>'
+      '<span>${snapshot.stack.length <= 1 ? 'Single PR' : '${snapshot.stack.length} PRs'}</span></div>',
+    );
+    if (snapshot.stack.isEmpty) {
+      buffer.writeln(
+        '<p class="control-muted">This PR is not part of an open stack.</p>',
+      );
+    } else {
+      buffer.writeln('<div class="stack-list">');
+      for (final item in snapshot.stack) {
+        final current = item.relation == 'current';
+        final route = reviewRoute(
+          current: Uri.base,
+          owner: owner,
+          repo: repo,
+          prNumber: item.number,
+          previewMode: !persistReviewState,
+          returnScope: Uri.base.queryParameters['return_scope'],
+          returnOwner: Uri.base.queryParameters['return_owner'],
+        );
+        buffer.writeln(
+          '<a class="stack-item${current ? ' stack-item-current' : ''}" '
+          'href="${_escapeHtml(route.toString())}"><i></i><span>'
+          '<small>${_stackRelationLabel(item.relation)}</small>'
+          '<strong>#${item.number} ${_escapeHtml(item.title)}</strong>'
+          '<em>${_escapeHtml(item.baseRef)} &larr; ${_escapeHtml(item.headRef)}</em>'
+          '</span></a>',
+        );
+      }
+      buffer.writeln('</div>');
+      if (snapshot.stack.any((item) => item.relation == 'downstack')) {
+        buffer.writeln(
+          '<p class="control-footnote">Stacks merge bottom-up to preserve branch ancestry.</p>',
+        );
+      }
+    }
+    buffer.writeln('</section>');
+
+    if (_pullRequestActionNotice != null) {
+      buffer.writeln(
+        '<p class="control-notice" role="status">${_escapeHtml(_pullRequestActionNotice!)}</p>',
+      );
+    }
+    if (_pullRequestActionError != null) {
+      buffer.writeln(
+        '<p class="control-error" role="alert">${_escapeHtml(_pullRequestActionError!)}</p>',
+      );
+    }
+
+    buffer.writeln('<section class="control-section control-actions">');
+    buffer.writeln(
+      '<div class="control-section-heading"><h3>Actions</h3></div>',
+    );
+    if (!snapshot.viewer.writeScopeGranted) {
+      buffer.writeln(
+        '<p class="control-muted">Reconnect once to let SapphireAI submit actions as @${_escapeHtml(snapshot.viewer.login)}.</p>'
+        '<button id="connect-pr-control" class="control-primary" type="button">Reconnect GitHub</button>',
+      );
+    } else if (pull.merged || pull.state != 'open') {
+      buffer.writeln(
+        '<a class="control-secondary control-link" href="${_escapeHtml(pull.url)}" target="_blank" rel="noopener">Open on GitHub</a>',
+      );
+    } else {
+      final pending = _pullRequestAction != null;
+      buffer.writeln('<div class="review-action-row">');
+      buffer.writeln(
+        '<button id="approve-pr" class="control-approve" type="button" '
+        '${pending || !snapshot.viewer.canReview ? 'disabled' : ''}>Approve</button>',
+      );
+      buffer.writeln(
+        '<button id="open-change-request" class="control-secondary" type="button" '
+        '${pending || !snapshot.viewer.canReview ? 'disabled' : ''}>Request changes</button>',
+      );
+      buffer.writeln('</div>');
+      if (_showChangeRequestForm) {
+        buffer.writeln(
+          '<div class="action-confirmation"><label for="change-request-message">What must change?</label>'
+          '<textarea id="change-request-message" maxlength="5000" rows="4" '
+          'placeholder="Give the author a specific, actionable change."></textarea>'
+          '<div><button id="cancel-change-request" class="control-tertiary" type="button">Cancel</button>'
+          '<button id="submit-change-request" class="control-danger" type="button" ${pending ? 'disabled' : ''}>'
+          '${_pullRequestAction == 'request_changes' ? 'Sending...' : 'Send to GitHub'}</button></div></div>',
+        );
+      }
+      if (pull.mergeableState == 'behind' && snapshot.viewer.canUpdateBranch) {
+        buffer.writeln(
+          '<button id="update-pr-branch" class="control-secondary control-full" type="button" ${pending ? 'disabled' : ''}>'
+          '${_pullRequestAction == 'update_branch' ? 'Updating branch...' : 'Update with ${_escapeHtml(pull.baseRef)}'}</button>',
+        );
+      }
+      if (snapshot.repository.mergeMethods.isNotEmpty) {
+        final selectedMethod =
+            _selectedMergeMethod ?? snapshot.repository.mergeMethods.first;
+        buffer.writeln(
+          '<div class="merge-action-row"><select id="merge-method" aria-label="Merge method">',
+        );
+        for (final method in snapshot.repository.mergeMethods) {
+          buffer.writeln(
+            '<option value="$method" ${method == selectedMethod ? 'selected' : ''}>${_mergeMethodLabel(method)}</option>',
+          );
+        }
+        buffer.writeln('</select>');
+        buffer.writeln(
+          '<button id="open-merge-confirmation" class="control-merge" type="button" '
+          '${pending || !snapshot.viewer.canMerge ? 'disabled' : ''}>Merge PR</button></div>',
+        );
+      }
+      if (_showMergeConfirmation) {
+        buffer.writeln(
+          '<div class="action-confirmation merge-confirmation"><strong>Merge #${pull.number} now?</strong>'
+          '<p>This will ${_escapeHtml(_mergeMethodLabel(_selectedMergeMethod ?? snapshot.repository.mergeMethods.first).toLowerCase())} '
+          '<code>${_escapeHtml(pull.headSha.substring(0, 7))}</code> into <code>${_escapeHtml(pull.baseRef)}</code>.</p>'
+          '<div><button id="cancel-merge" class="control-tertiary" type="button">Cancel</button>'
+          '<button id="confirm-merge" class="control-merge" type="button" ${pending ? 'disabled' : ''}>'
+          '${_pullRequestAction == 'merge' ? 'Merging...' : 'Confirm merge'}</button></div></div>',
+        );
+      }
+    }
+    buffer.writeln('</section>');
+    buffer.writeln(
+      '<div class="control-sync-time">Synced ${_relativeTime(snapshot.fetchedAt)}</div>',
+    );
+    return buffer.toString();
+  }
+
+  String _reviewerAvatar(String login, String? avatarUrl) {
+    final uri = avatarUrl == null ? null : Uri.tryParse(avatarUrl);
+    if (uri != null && uri.scheme == 'https') {
+      return '<img class="control-avatar" src="${_escapeHtml(avatarUrl!)}" alt="">';
+    }
+    final initial = login.isEmpty ? '?' : login.substring(0, 1).toUpperCase();
+    return '<span class="control-avatar control-avatar-fallback">${_escapeHtml(initial)}</span>';
+  }
+
+  String _reviewStateLabel(String state) => switch (state) {
+    'approved' => 'Approved',
+    'changes_requested' => 'Changes requested',
+    'dismissed' => 'Dismissed',
+    _ => 'Commented',
+  };
+
+  String _stackRelationLabel(String relation) => switch (relation) {
+    'downstack' => 'Merges first',
+    'upstack' => 'Depends on this',
+    _ => 'Current pull request',
+  };
+
+  String _mergeMethodLabel(String method) => switch (method) {
+    'squash' => 'Squash and merge',
+    'rebase' => 'Rebase and merge',
+    _ => 'Create merge commit',
+  };
+
+  String _relativeTime(DateTime time) {
+    final age = DateTime.now().toUtc().difference(time.toUtc());
+    if (age.inSeconds < 30) return 'just now';
+    if (age.inMinutes < 60) return '${age.inMinutes}m ago';
+    return '${age.inHours}h ago';
+  }
+
+  Future<void> _loadPullRequestControl({bool forceRefresh = false}) async {
+    _pullRequestControlLoading = true;
+    _pullRequestControlError = null;
+    _pullRequestReconnectRequired = false;
+    _refreshPullRequestControlSurface();
+    try {
+      final snapshot = await _pullRequestControlClient.fetch(
+        owner: owner,
+        repo: repo,
+        number: prNumber,
+        forceRefresh: forceRefresh,
+      );
+      _pullRequestSnapshot = snapshot;
+      if (_selectedMergeMethod == null ||
+          !snapshot.repository.mergeMethods.contains(_selectedMergeMethod)) {
+        _selectedMergeMethod = snapshot.repository.mergeMethods.firstOrNull;
+      }
+    } on GitHubPullRequestControlException catch (error) {
+      _pullRequestControlError = error.message;
+      _pullRequestReconnectRequired = error.reconnectRequired;
+    } catch (error) {
+      _pullRequestControlError = 'Live GitHub status could not be read.';
+      web.console.error('Pull request controls failed: $error'.toJS);
+    } finally {
+      _pullRequestControlLoading = false;
+      _refreshPullRequestControlSurface();
+    }
+  }
+
+  void _refreshPullRequestControlSurface() {
+    final surface = outputElement.querySelector('#pull-request-control');
+    if (surface == null) return;
+    _setHtml(surface as web.HTMLElement, _renderPullRequestControlContents());
+    _attachPullRequestControlListeners();
+  }
+
+  void _attachPullRequestControlListeners() {
+    void listen(String selector, void Function() action) {
+      final element = outputElement.querySelector(selector);
+      element?.addEventListener('click', ((web.Event _) => action()).toJS);
+    }
+
+    listen('#refresh-pr-control', () {
+      unawaited(_loadPullRequestControl(forceRefresh: true));
+    });
+    listen('#refresh-pr-control-empty', () {
+      unawaited(_loadPullRequestControl(forceRefresh: true));
+    });
+    listen('#connect-pr-control', () {
+      unawaited(signInWithGitHub());
+    });
+    listen('#approve-pr', () {
+      unawaited(_approvePullRequest());
+    });
+    listen('#open-change-request', () {
+      _showChangeRequestForm = true;
+      _showMergeConfirmation = false;
+      _refreshPullRequestControlSurface();
+    });
+    listen('#cancel-change-request', () {
+      _showChangeRequestForm = false;
+      _refreshPullRequestControlSurface();
+    });
+    listen('#submit-change-request', () {
+      final input = outputElement.querySelector(
+        '#change-request-message',
+      ) as web.HTMLTextAreaElement?;
+      unawaited(_requestPullRequestChanges(input?.value ?? ''));
+    });
+    listen('#update-pr-branch', () {
+      unawaited(_updatePullRequestBranch());
+    });
+    listen('#open-merge-confirmation', () {
+      final select = outputElement.querySelector(
+        '#merge-method',
+      ) as web.HTMLSelectElement?;
+      _selectedMergeMethod = select?.value ?? _selectedMergeMethod;
+      _showMergeConfirmation = true;
+      _showChangeRequestForm = false;
+      _refreshPullRequestControlSurface();
+    });
+    listen('#cancel-merge', () {
+      _showMergeConfirmation = false;
+      _refreshPullRequestControlSurface();
+    });
+    listen('#confirm-merge', () {
+      unawaited(_mergePullRequest());
+    });
+    final methodSelect =
+        outputElement.querySelector('#merge-method') as web.HTMLSelectElement?;
+    methodSelect?.addEventListener(
+      'change',
+      ((web.Event _) => _selectedMergeMethod = methodSelect.value).toJS,
+    );
+  }
+
+  Future<void> _approvePullRequest() async {
+    final snapshot = _pullRequestSnapshot;
+    if (snapshot == null) return;
+    await _runPullRequestAction('approve', () {
+      return _pullRequestControlClient.approve(
+        owner: owner,
+        repo: repo,
+        number: prNumber,
+        expectedHeadSha: snapshot.pullRequest.headSha,
+      );
+    });
+  }
+
+  Future<void> _requestPullRequestChanges(String message) async {
+    final snapshot = _pullRequestSnapshot;
+    final normalized = message.trim();
+    if (snapshot == null) return;
+    if (normalized.isEmpty) {
+      _pullRequestActionError = 'Add a specific change request before sending.';
+      _refreshPullRequestControlSurface();
+      return;
+    }
+    await _runPullRequestAction('request_changes', () {
+      return _pullRequestControlClient.requestChanges(
+        owner: owner,
+        repo: repo,
+        number: prNumber,
+        expectedHeadSha: snapshot.pullRequest.headSha,
+        message: normalized,
+      );
+    });
+  }
+
+  Future<void> _updatePullRequestBranch() async {
+    final snapshot = _pullRequestSnapshot;
+    if (snapshot == null) return;
+    await _runPullRequestAction('update_branch', () {
+      return _pullRequestControlClient.updateBranch(
+        owner: owner,
+        repo: repo,
+        number: prNumber,
+        expectedHeadSha: snapshot.pullRequest.headSha,
+      );
+    });
+  }
+
+  Future<void> _mergePullRequest() async {
+    final snapshot = _pullRequestSnapshot;
+    final method = _selectedMergeMethod;
+    if (snapshot == null || method == null) return;
+    final result = await _runPullRequestAction('merge', () {
+      return _pullRequestControlClient.merge(
+        owner: owner,
+        repo: repo,
+        number: prNumber,
+        expectedHeadSha: snapshot.pullRequest.headSha,
+        mergeMethod: method,
+      );
+    });
+    if (result?.merged == true) {
+      _showMergeConfirmation = false;
+      await _loadPullRequestControl(forceRefresh: true);
+    }
+  }
+
+  Future<GitHubPullRequestActionResult?> _runPullRequestAction(
+    String action,
+    Future<GitHubPullRequestActionResult> Function() operation,
+  ) async {
+    if (_pullRequestAction != null) return null;
+    _pullRequestAction = action;
+    _pullRequestActionError = null;
+    _pullRequestActionNotice = null;
+    _refreshPullRequestControlSurface();
+    try {
+      final result = await operation();
+      if (result.snapshot != null) _pullRequestSnapshot = result.snapshot;
+      _pullRequestActionNotice = result.message;
+      if (action == 'request_changes') _showChangeRequestForm = false;
+      return result;
+    } on GitHubPullRequestControlException catch (error) {
+      _pullRequestActionError = error.message;
+      _pullRequestReconnectRequired = error.reconnectRequired;
+      return null;
+    } catch (error) {
+      _pullRequestActionError = 'GitHub could not complete this action.';
+      web.console.error('Pull request action failed: $error'.toJS);
+      return null;
+    } finally {
+      _pullRequestAction = null;
+      _refreshPullRequestControlSurface();
+    }
   }
 
   /// Returns unique file paths in their existing review order.
@@ -741,8 +1269,14 @@ class ReviewPage {
         'branch': 'Branches',
         'loop': 'Loops',
       };
-      for (final kind
-          in const [null, 'function', 'class', 'variable', 'branch', 'loop']) {
+      for (final kind in const [
+        null,
+        'function',
+        'class',
+        'variable',
+        'branch',
+        'loop',
+      ]) {
         final selected = kind == _codeKindFilter;
         final label = kindLabels[kind]!;
         buffer.writeln(
@@ -1212,7 +1746,10 @@ class ReviewPage {
   /// explanation for one section. Resolves that section's file content
   /// lazily -- only when a reviewer actually asks, never up front for
   /// every file, per this feature's on-demand-only rule.
-  Future<void> _fetchExplanation(String sectionId, {String? variableName}) async {
+  Future<void> _fetchExplanation(
+    String sectionId, {
+    String? variableName,
+  }) async {
     final section = _sections.firstWhere((s) => s.id == sectionId);
     _explainLoadingSectionIds.add(sectionId);
     _explainErrorsBySectionId.remove(sectionId);
@@ -1540,7 +2077,9 @@ class ReviewPage {
       '<p class="explain-text">${_escapeHtml(result.explanation)}</p>',
     );
     if (result.notableVariables.isNotEmpty) {
-      buffer.writeln('<div class="explain-variables"><span>Trace a variable:</span>');
+      buffer.writeln(
+        '<div class="explain-variables"><span>Trace a variable:</span>',
+      );
       for (final variable in result.notableVariables) {
         final active = result.stateTrace?.variableName == variable;
         buffer.writeln(

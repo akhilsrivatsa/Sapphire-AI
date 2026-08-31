@@ -100,16 +100,16 @@ String? currentGitHubProviderToken() {
   return stored == null || stored.isEmpty ? null : stored;
 }
 
-/// Sends the browser to GitHub's consent screen to sign in. `read:org` lets
-/// SapphireAI verify organization membership before exposing GitHub App
-/// installations. Repository contents still come only through the separately
-/// installed GitHub App; this OAuth token does not request `repo` access.
+/// Sends the browser to GitHub's consent screen. `read:org` identifies every
+/// organization the reviewer can use. `repo` lets review, update-branch, and
+/// merge actions be attributed to that human account. Repository reads still
+/// prefer the separately installed, repository-scoped GitHub App token.
 Future<void> signInWithGitHub() async {
   final redirectUri = sanitizedAuthRedirectUri(Uri.base);
   final response = await supabase.auth.getOAuthSignInUrl(
     provider: OAuthProvider.github,
     redirectTo: redirectUri.toString(),
-    scopes: 'read:org',
+    scopes: 'read:org repo',
   );
   web.window.location.href = response.url;
 }

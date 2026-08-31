@@ -21,6 +21,7 @@ jobs:
       url: ${{ steps.deploy.outputs.url }}
     env:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
     steps:
       - uses: actions/checkout@v5
       - uses: dart-lang/setup-dart@v1
@@ -44,6 +45,26 @@ jobs:
           dart analyze
           dart test
           dart pub global activate webdev
+
+      - name: Verify Supabase Edge Functions
+        run: |
+          npx --yes deno-bin fmt --check \
+            supabase/functions/_shared/github_pr_control.ts \
+            supabase/functions/_shared/github_pr_control_test.ts \
+            supabase/functions/github-pr-control/index.ts
+          npx --yes deno-bin lint \
+            supabase/functions/_shared/github_pr_control.ts \
+            supabase/functions/_shared/github_pr_control_test.ts \
+            supabase/functions/github-pr-control/index.ts
+          npx --yes deno-bin test supabase/functions/_shared
+          npx --yes deno-bin check supabase/functions/github-pr-control/index.ts
+
+      - name: Deploy GitHub PR control function
+        if: env.SUPABASE_ACCESS_TOKEN != ''
+        run: |
+          npx --yes supabase functions deploy github-pr-control \
+            --project-ref vtndflbwyjhpxdmuxzlb \
+            --use-api
 
       - name: Deploy merged commit to Vercel production
         id: deploy

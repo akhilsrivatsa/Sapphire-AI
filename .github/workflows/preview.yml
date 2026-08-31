@@ -49,6 +49,19 @@ jobs:
           dart test
           dart pub global activate webdev
 
+      - name: Verify Supabase Edge Functions
+        run: |
+          npx --yes deno-bin fmt --check \
+            supabase/functions/_shared/github_pr_control.ts \
+            supabase/functions/_shared/github_pr_control_test.ts \
+            supabase/functions/github-pr-control/index.ts
+          npx --yes deno-bin lint \
+            supabase/functions/_shared/github_pr_control.ts \
+            supabase/functions/_shared/github_pr_control_test.ts \
+            supabase/functions/github-pr-control/index.ts
+          npx --yes deno-bin test supabase/functions/_shared
+          npx --yes deno-bin check supabase/functions/github-pr-control/index.ts
+
       - name: Deploy branch to isolated Vercel preview project
         id: deploy
         run: |

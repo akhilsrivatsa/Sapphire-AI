@@ -37,7 +37,10 @@ No table stores diff or file content — only metadata (hashes, line numbers, st
 
 ## Auth
 
-- **Sign-in**: GitHub OAuth via Supabase Auth, requesting `read:org`. This verifies organization membership and lets GitHub return public repositories the viewer can already access. Private repository content remains unavailable to this token because the frontend deliberately does not request the broad `repo` OAuth scope.
+- **Sign-in**: GitHub OAuth via Supabase Auth, requesting `read:org repo`.
+  `read:org` supports workspace membership discovery. `repo` is used only for
+  human-attributed PR review, update-branch, and merge actions. Read-side
+  private repository access still prefers the scoped GitHub App installation.
 - **Session persistence**: `app/lib/auth.dart` initializes auth once before
   routing. The plain `package:supabase` client does not persist sessions on its
   own, so the app stores the session in `localStorage`. It also retains the
@@ -54,10 +57,14 @@ No table stores diff or file content — only metadata (hashes, line numbers, st
 
 ## GitHub integrations — two separate ones, don't confuse them
 
-1. **OAuth App** (via Supabase Auth) — identifies the viewer, verifies their organization memberships, and discovers public repositories they own or collaborate on with `read:org`.
-2. **GitHub App** ("DiffState Reviews", https://github.com/apps/diffstate-reviews) — separate, installed per-repo, used for anything requiring real repo access:
+1. **OAuth App** (via Supabase Auth) — identifies the viewer, verifies their
+   organization memberships, discovers repositories, and submits write actions
+   as that human with `read:org repo`.
+2. **GitHub App** ("DiffState Reviews", https://github.com/apps/diffstate-reviews) — separate, installed per-repo, used for scoped repository reads:
    - **Contents: Read** — file contents on repos it's installed on.
-   - **Pull requests: Read & write** — read for private-repo PR data; write is what lets SapphireAI merge a PR.
+   - **Pull requests: Read & write** — read for private-repo PR data. New human
+     actions do not use the App token even though the existing installation has
+     write permission.
    - Install URL: `https://github.com/apps/diffstate-reviews/installations/new`.
    - Secrets it needs: `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (already set in Supabase).
 
@@ -114,16 +121,30 @@ Fetches a PR's changed files through the GitHub App's installation token.
 - Dart caller: `GitHubAppAdapter.fetchPullRequestFiles`.
 - **`rawContent` (added 2026-08-30)**: each non-removed file's full content at the PR's head sha, fetched by the function itself through GitHub's contents API (the installation token can't safely reach the browser, unlike the public path's plain URL) — concurrently across all changed files, not sequentially. Null on a per-file failure (binary, too large) rather than failing the whole request. This is what makes agent-context manifest validation work on private repos at all — see `docs/changes/0013-private-repo-content-and-code-kind-filter.md` (the code-kind filter it also mentions was tree-sitter-based and has since been removed, see "Removed" below).
 
-### `github-app-merge-pr`
-Merges a PR through the GitHub App's installation token — the one write action SapphireAI can take.
-- **Request**: `POST { owner, repo, number }`
-- **Success (200)**: `{ merged: true }`
-- **App not installed (404)**: `{ error: "not_installed", installUrl }`
-- **GitHub refused the merge (its own status, e.g. 405 for conflicts)**: `{ error: "merge_failed", message }` — `message` is GitHub's own explanation, safe to show a reviewer directly.
-- **Other failure (500)**: `{ error: string }`
-- Dart caller: `GitHubAppAdapter.mergePullRequest` → `GitHubAppNotInstalled` / `PullRequestNotMergeable` / a plain exception.
-- **Requires the App's Pull requests permission to be Read & write** (done as of 2026-08-29) — if it's ever read-only again, every attempt fails with `merge_failed`, not a crash.
-- Built, deployed, not yet merged into `master` as its own PR (branch `feat/merge-from-diffstate`) — blocked on nothing backend-side anymore, just needs a real click-through test.
+### `github-pr-control`
+
+Provides the live GitHub control plane for one PR.
+
+- **Authentication**: requires a valid SapphireAI bearer token and the GitHub
+  provider token in `x-github-token`. The function verifies that `/user`'s
+  numeric GitHub id matches the GitHub identity on the Supabase Auth user.
+- **Read token**: GitHub App installation token when installed, otherwise the
+  viewer token for a public repository.
+- **Write token**: always the verified viewer OAuth token. This makes GitHub
+  attribute approvals, change requests, branch updates, and merges to the
+  human reviewer rather than the SapphireAI App.
+- **Status request**: `POST { action: "status", owner, repo, number }`.
+- **Mutations**: `review` with `APPROVE` or `REQUEST_CHANGES`, `update_branch`,
+  and `merge`; every mutation requires the current 40-character
+  `expectedHeadSha`. Merge also requires an allowed `mergeMethod`.
+- **Snapshot**: PR identity, viewer capability, checks/statuses, branch
+  protection requirements when visible, latest effective reviews, requested
+  reviewers, merge blockers, allowed merge methods, and the open branch stack.
+- **Stack policy**: same-repository PRs are linked by `child.base.ref ==
+  parent.head.ref`. An open downstack PR blocks merging the current PR.
+- **Safety**: the function never persists or logs either GitHub token. A stale
+  SHA returns `409 head_changed`; missing OAuth write scope returns a reconnect
+  state; GitHub rule failures remain explicit rather than being bypassed.
 
 ### `github-app-pull-requests`
 Lists every open PR in one repo through the GitHub App's installation token — the private-repo equivalent of `GitHubAdapter.fetchOpenPullRequests`.
@@ -206,7 +227,8 @@ Still open:
 
 - Gemini classifies a comment/diff hunk as a nit vs. something substantive (structured output again).
 - For nits: either the AI fixes it directly, or the reviewer fixes-and-merges without the PR sitting in the queue waiting on a resolved-comment cycle. Auto-merge specifically should keep a human confirmation step (see the accuracy-philosophy note above).
-- Directly needs `github-app-merge-pr` (already built and deployed, just sitting on the unmerged `feat/merge-from-diffstate` branch — good time to finish and merge that).
+- Human-confirmed merge is now available through `github-pr-control`. Any
+  future AI-proposed fix must still stop at the same confirmation boundary.
 
 ### Phase D — auto-split a big PR into an ordered story
 
