@@ -111,6 +111,10 @@ loader when a less disruptive state is possible.
   `app/lib/app_router.dart`. Do not assign `window.location.href` for queue,
   profile, onboarding, scope, or review navigation. OAuth redirects and truly
   external destinations remain native browser navigations.
+- Selecting a file inside an already-loaded review is an immediate in-page
+  jump. It must reuse the rendered diff, perform no fetch or route render, and
+  must not use distance-dependent smooth scrolling that makes distant files
+  slower to reach.
 - Keep the current application shell visible while uncached route data loads.
   Use layout-matched skeletons with stable dimensions; never replace an app
   route with a blank canvas and centered spinner.

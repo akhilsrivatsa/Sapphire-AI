@@ -870,7 +870,7 @@ summary:focus-visible {
   flex: 1;
   overflow-y: auto;
   padding: 34px 44px 96px;
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
 }
 
 .review-workspace {
