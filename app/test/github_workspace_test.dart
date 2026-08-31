@@ -1,0 +1,65 @@
+import 'package:diffstate/github_workspace_contract.dart';
+import 'package:test/test.dart';
+
+void main() {
+  test('parses accounts, repositories, and cross-repository pull requests', () {
+    final workspace = parseGitHubWorkspace({
+      'viewerLogin': 'bharath',
+      'grantedScopes': ['read:org'],
+      'installUrl': 'https://github.com/apps/sapphire/installations/new',
+      'accounts': [
+        {
+          'login': 'acme',
+          'type': 'Organization',
+          'avatarUrl': 'https://avatars.example/acme.png',
+          'installed': true,
+          'repositoryCount': 2,
+        },
+      ],
+      'repositories': [
+        {
+          'owner': 'acme',
+          'name': 'api',
+          'private': true,
+          'url': 'https://github.com/acme/api',
+          'defaultBranch': 'main',
+        },
+      ],
+      'pullRequests': [
+        {
+          'owner': 'acme',
+          'repo': 'api',
+          'number': 12,
+          'title': 'Add workspace queue',
+          'updatedAt': '2026-08-30T20:00:00Z',
+          'authorLogin': 'bharath',
+          'requestedReviewerLogins': ['akhil'],
+        },
+      ],
+      'warnings': <String>[],
+    });
+
+    expect(workspace.viewerLogin, 'bharath');
+    expect(workspace.accounts.single.login, 'acme');
+    expect(workspace.repositories.single.slug, 'acme/api');
+    expect(workspace.pullRequests.single.repositoryOwner, 'acme');
+    expect(workspace.pullRequests.single.repositoryName, 'api');
+  });
+
+  test('rejects incomplete workspace repository data', () {
+    expect(
+      () => parseGitHubWorkspace({
+        'viewerLogin': 'bharath',
+        'grantedScopes': ['read:org'],
+        'installUrl': 'https://github.com/apps/sapphire/installations/new',
+        'accounts': <Object>[],
+        'repositories': [
+          {'owner': 'acme', 'name': 'api'},
+        ],
+        'pullRequests': <Object>[],
+        'warnings': <Object>[],
+      }),
+      throwsFormatException,
+    );
+  });
+}

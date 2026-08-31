@@ -19,6 +19,8 @@ List<PullRequestSummary> parsePrivatePullRequestFeed(Object? source) {
     final updatedAt = rawItem['updatedAt'];
     final authorLogin = rawItem['authorLogin'];
     final requestedReviewers = rawItem['requestedReviewerLogins'];
+    final repositoryOwner = rawItem['owner'];
+    final repositoryName = rawItem['repo'];
     if (number is! int ||
         title is! String ||
         title.trim().isEmpty ||
@@ -31,6 +33,10 @@ List<PullRequestSummary> parsePrivatePullRequestFeed(Object? source) {
     }
 
     return PullRequestSummary(
+      repositoryOwner: repositoryOwner is String
+          ? repositoryOwner.trim()
+          : null,
+      repositoryName: repositoryName is String ? repositoryName.trim() : null,
       number: number,
       title: title.trim(),
       updatedAt: DateTime.parse(updatedAt),

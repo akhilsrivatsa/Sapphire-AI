@@ -6,7 +6,7 @@ Snapshot of the backend side, kept up to date as it changes. Pairs with `fronten
 
 - **Supabase project**: `vtndflbwyjhpxdmuxzlb` (dashboard: https://supabase.com/dashboard/project/vtndflbwyjhpxdmuxzlb). Postgres + auto-generated REST API + Auth + Edge Functions — no custom server run anywhere.
 - **Project URL + anon key**: hardcoded in `app/lib/supabase_client.dart` — deliberate, not a leak. The anon/"publishable" key is meant to be embedded in client-side code; real access control happens through row-level security (below), not by keeping this key secret.
-- **Edge Functions**: `supabase/functions/` in this repo. Deployed via the Supabase CLI (`supabase functions deploy <name> --project-ref vtndflbwyjhpxdmuxzlb`), not automatically on push — someone with a Supabase access token has to run the deploy by hand after merging a change to a function.
+- **Edge Functions**: `supabase/functions/` in this repo. Deployed via the Supabase CLI (`supabase functions deploy <name> --project-ref vtndflbwyjhpxdmuxzlb`), not automatically on push. The workspace function must be deployed whenever its source changes.
 - **GitHub App private key**: stored as a Supabase secret (`GITHUB_APP_PRIVATE_KEY`), never in this repo, never in the frontend. Only the Edge Functions can read it.
 
 ## Database schema
@@ -24,25 +24,47 @@ No table stores diff or file content — only metadata (hashes, line numbers, st
 
 ## Auth
 
-- **Sign-in**: GitHub OAuth via Supabase Auth, requesting **zero scopes** — proves identity only, grants no repo access. Configured in the Supabase dashboard (Authentication → Providers), not in code.
+- **Sign-in**: GitHub OAuth via Supabase Auth, requesting `read:org`. This verifies organization membership but grants no repository-content access; the frontend deliberately does not request the broad `repo` OAuth scope.
 - **Session persistence**: `app/lib/auth.dart`'s `restoreSession()` — the plain `package:supabase` client doesn't persist sessions on its own, so this app does it manually via `localStorage`. Any frontend page needs to call this before checking `supabase.auth.currentSession`.
 - **Redirect allowlist**: Supabase only allows redirecting back to URLs explicitly approved in Authentication → URL Configuration. **Whenever the deployed frontend's URL changes (e.g. moving hosts), that new URL has to be added there, or sign-in breaks.**
 - **Username**: `supabase.auth.currentUser.userMetadata['user_name']` holds the GitHub login once signed in — populated automatically by Supabase, nothing this app fetches separately.
 
 ## GitHub integrations — two separate ones, don't confuse them
 
-1. **OAuth App** (via Supabase Auth) — the sign-in flow above. Zero scopes, identity only.
+1. **OAuth App** (via Supabase Auth) — identifies the viewer and verifies their organization memberships with `read:org`.
 2. **GitHub App** ("DiffState Reviews", https://github.com/apps/diffstate-reviews) — separate, installed per-repo, used for anything requiring real repo access:
    - **Contents: Read** — file contents on repos it's installed on.
    - **Pull requests: Read & write** — read for private-repo PR data; write is what lets SapphireAI merge a PR.
    - Install URL: `https://github.com/apps/diffstate-reviews/installations/new`.
    - Secrets it needs: `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (already set in Supabase).
 
-Public repos never touch the GitHub App — read directly, unauthenticated, from the browser (60/hr rate limit vs. 5000/hr authenticated). The App is only involved for (a) private repos, or (b) merging, regardless of visibility.
+Public repository fallback reads directly from the browser. Authenticated owner/all queues use the GitHub App even for public repositories so one live installation inventory powers the selector and queue.
 
 ## Edge Functions — deployed today
 
-Both live behind Supabase's own auth check (Verify JWT, on by default) — a caller has to be signed in to SapphireAI before either runs.
+All live behind Supabase's JWT check. Security-sensitive functions should also
+validate the caller against `/auth/v1/user`; a public `apikey` alone is not an
+authenticated SapphireAI user.
+
+### `github-app-workspace`
+
+Returns the signed-in viewer's authorized GitHub App workspace. The browser
+sends the GitHub OAuth provider token in `x-github-token`; the function verifies
+the viewer through `/user`, loads `/user/orgs`, intersects those account owners
+with the App's installations, and only then mints installation tokens.
+
+- **Request**: authenticated `POST` with no body.
+- **Success (200)**: `{ viewerLogin, grantedScopes, installUrl, accounts, repositories, pullRequests, warnings }`; the exact field contract is in `frontend.md`.
+- **Reconnect required (401)**: missing or invalid GitHub provider token.
+- **Upstream failure (502)**: GitHub or installation enumeration failed.
+- Accounts without an installation are returned with `installed: false` and
+  `repositoryCount: 0`, allowing the frontend to present a Connect action.
+- A personal installation is visible only to that same GitHub login. An
+  organization installation is visible only when the viewer is a verified
+  member of that organization.
+- The GitHub numeric id returned by `/user` must match the GitHub identity on
+  the authenticated Supabase user, preventing provider-token substitution.
+- Provider and installation tokens are never stored, logged, or returned.
 
 ### `github-app-pr-files`
 Fetches a PR's changed files through the GitHub App's installation token.
@@ -66,6 +88,7 @@ Merges a PR through the GitHub App's installation token — the one write action
 
 ### `github-app-pull-requests`
 Lists every open PR in one repo through the GitHub App's installation token — the private-repo equivalent of `GitHubAdapter.fetchOpenPullRequests`.
+The frontend uses this deployed function as the exact-repository fallback when the public GitHub API returns 404.
 - **Request**: `POST { owner: string, repo: string }`
 - **Success (200)**: `{ pullRequests: [{ number: int, title: string, updatedAt: ISO-8601 UTC string, authorLogin: string, requestedReviewerLogins: string[] }] }`, newest-updated first, paginated internally
 - **App not installed (404)**: `{ error: "not_installed", installUrl: string }`

@@ -49,14 +49,16 @@ Future<void> restoreSession() async {
   }
 }
 
-/// Sends the browser to GitHub's consent screen to sign in. Requests zero
-/// scopes — this only proves who someone is, it does not grant any
-/// access to their repos.
+/// Sends the browser to GitHub's consent screen to sign in. `read:org` lets
+/// SapphireAI verify organization membership before exposing GitHub App
+/// installations. Repository contents still come only through the separately
+/// installed GitHub App; this OAuth token does not request `repo` access.
 Future<void> signInWithGitHub() async {
   final redirectUri = sanitizedAuthRedirectUri(Uri.base);
   final response = await supabase.auth.getOAuthSignInUrl(
     provider: OAuthProvider.github,
     redirectTo: redirectUri.toString(),
+    scopes: 'read:org',
   );
   web.window.location.href = response.url;
 }

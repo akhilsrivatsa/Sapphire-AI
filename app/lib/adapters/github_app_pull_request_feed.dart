@@ -4,8 +4,7 @@ import '../supabase_client.dart';
 import 'code_host.dart';
 import 'pull_request_feed_contract.dart';
 
-/// The frontend contract for the private-repository PR feed is present, but
-/// its Edge Function has not been deployed yet.
+/// Signals that the selected repository is not available to the GitHub App.
 class PrivatePullRequestFeedUnavailable implements Exception {
   final String? installUrl;
 
@@ -14,10 +13,8 @@ class PrivatePullRequestFeedUnavailable implements Exception {
 
 /// Loads private-repository pull requests through the SapphireAI GitHub App.
 ///
-/// The matching backend function is intentionally a separate deployment from
-/// this frontend. Once `github-app-pull-requests` returns the contract parsed
-/// by [parsePrivatePullRequestFeed], the dashboard will start using it without
-/// another UI change.
+/// The exact-repository feed remains separate from the aggregated workspace
+/// endpoint so a review link can load independently of the queue UI.
 class GitHubAppPullRequestFeed implements PullRequestFeed {
   @override
   Future<List<PullRequestSummary>> fetchOpenPullRequests({

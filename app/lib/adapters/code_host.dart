@@ -30,13 +30,23 @@ class ChangedFile {
   /// [rawContentUrl].
   final String? rawContent;
 
-  ChangedFile({required this.path, this.diffText, this.rawContentUrl, this.rawContent});
+  ChangedFile({
+    required this.path,
+    this.diffText,
+    this.rawContentUrl,
+    this.rawContent,
+  });
 }
 
 /// Just enough about one pull/merge request to list it and link to it --
 /// not the full detail `ChangedFile` carries, since a list of many PRs
 /// shouldn't need to fetch every file in every one of them.
 class PullRequestSummary {
+  /// Repository identity is populated for organization/workspace feeds. The
+  /// single-repository adapters also set it so rendering never has to infer a
+  /// repository from a PR number when several repositories are visible.
+  final String? repositoryOwner;
+  final String? repositoryName;
   final int number;
   final String title;
   final DateTime updatedAt;
@@ -48,6 +58,8 @@ class PullRequestSummary {
   final List<String> requestedReviewerLogins;
 
   PullRequestSummary({
+    this.repositoryOwner,
+    this.repositoryName,
     required this.number,
     required this.title,
     required this.updatedAt,
