@@ -126,9 +126,11 @@ loader when a less disruptive state is possible.
 - Deduplicate concurrent requests for the same resource. Independent profile
   and entitlement reads should start together rather than form a serial fetch
   chain.
-- Heavy review-only dependencies must be loaded on demand. In particular,
-  web-tree-sitter and its WASM runtime must not be downloaded on landing,
-  onboarding, dashboard, or profile routes.
+- Heavy review-only dependencies must be loaded on demand — not downloaded on
+  landing, onboarding, dashboard, or profile routes. (The web-tree-sitter WASM
+  runtime this rule originally targeted was removed 2026-08-31, in favor of an
+  LLM-first approach to code understanding — see `BACKEND.md`. Keeping the
+  rule for whatever heavy dependency comes next.)
 - Cached workspace data may render immediately while freshness is checked.
   Explicit user refresh actions bypass or invalidate the short-lived cache.
 - Browser QA for navigation must cover internal links plus browser Back and

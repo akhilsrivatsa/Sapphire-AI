@@ -11,27 +11,6 @@
     <title>SapphireAI</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="styles.css">
-    <script>
-      // Code analysis is only needed inside a PR review. Keep the parser and
-      // its WASM binary off landing, onboarding, queue, and profile routes.
-      // Pinned to 0.25.x deliberately, not the latest 0.26.x -- newer
-      // web-tree-sitter versions changed their WASM ABI in a way that's
-      // incompatible with the prebuilt language grammars this app loads
-      // (from the tree-sitter-wasms package, which hasn't been rebuilt
-      // against the newer ABI). 0.25.x is the last version that still
-      // works with those grammar files.
-      window.loadTreeSitter = () => {
-        if (window.treeSitterReady) return window.treeSitterReady;
-        window.treeSitterReady = import('https://unpkg.com/web-tree-sitter@0.25.10/tree-sitter.js')
-          .then(({ Parser, Language }) => Parser.init({
-            locateFile: () => 'https://unpkg.com/web-tree-sitter@0.25.10/tree-sitter.wasm',
-          }).then(() => {
-            window.TreeSitterParser = Parser;
-            window.TreeSitterLanguage = Language;
-          }));
-        return window.treeSitterReady;
-      };
-    </script>
     <script defer src="main.dart.js"></script>
 </head>
 
