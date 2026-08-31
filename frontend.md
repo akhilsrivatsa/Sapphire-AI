@@ -287,51 +287,31 @@ User-facing changes also require browser QA against a real PR plus desktop and
 
 ## Deployment
 
-Vercel is the current production host. Deployments use a local Dart release
-build and Vercel's prebuilt output format, so Vercel does not need Dart in its
-remote build image and generated JavaScript is not committed to Git.
+Vercel is the current host. Production and preview deployments use separate
+Vercel projects so unmerged work cannot replace the live application.
 
-- Project: `bharath-raghunaths-projects/diffstate`
+- Production project: `bharath-raghunaths-projects/diffstate`
 - Production URL: `https://diffstate.vercel.app`
-- Initial production deployment: `dpl_GyzjT7qLHKweGLQKEX82kRCipivX`
-- Initial SapphireAI production deployment: `dpl_3JTZpv6atvyaizHALdXbqgj2xdkv`
-- Latest integrated production deployment: `dpl_FXHyfWBovkrocomGBRfFhnRGoSSt`
-- Verified on 2026-08-29 with `dart-lang/http#1917` and seven live sections.
-- Verified on 2026-08-30 with the real private `akhilsrivatsa/diffstate#1`
-  queue, agent context, profile persistence, and a clean OAuth callback URL.
+- Preview project: `bharath-raghunaths-projects/sapphire-ai-preview`
+- Every push to `master` runs verification and deploys production.
+- Every same-repository pull request gets an isolated preview deployment and a
+  preview URL in a single updated PR comment.
 
-Prerequisites:
+[`deployment.md`](deployment.md) is the authoritative deployment runbook. It
+documents the GitHub Actions workflows, required `VERCEL_TOKEN` secret, local
+preview and production commands, OAuth redirect URLs, and rollback process.
 
-- Dart SDK compatible with `app/pubspec.yaml`.
-- An authenticated Vercel account with access to the `diffstate` project.
-- Node.js/npm for the pinned Vercel CLI invocation.
-
-First-time project setup:
+To create a preview of the current checkout without affecting production:
 
 ```sh
-npx --yes vercel@59.10.0 project add diffstate
-npx --yes vercel@59.10.0 link --yes --project diffstate
+./scripts/deploy-vercel-preview.sh
 ```
-
-Build and deploy production:
-
-```sh
-./scripts/deploy-vercel-production.sh
-```
-
-The script runs `dart pub get` and `webdev build --release`, then writes the
-HTML, JavaScript, CSS, and favicon to `.vercel/output/static`. It copies that
-artifact and the local project linkage into a temporary metadata-free directory
-before invoking Vercel. This is required because the private GitHub repository
-is collaborator-owned and Vercel Hobby otherwise blocks the release as private
-repository collaboration based on Git commit metadata. `.vercel/` remains
-local project state and must never be committed. Use `vercel inspect URL` after
-a deployment and verify the production URL against a real private and public PR.
 
 Supabase Auth URL Configuration must use `https://diffstate.vercel.app` as the
-Site URL and allow `https://diffstate.vercel.app/**`. Local development should
-also allow `http://127.0.0.1:*/**` and `http://localhost:*/**`. The GitHub OAuth
-provider must use the dedicated OAuth App named `SapphireAI`; its callback is
+Site URL and allow both production and preview deployment hosts. Local
+development should also allow `http://127.0.0.1:*/**` and
+`http://localhost:*/**`. The GitHub OAuth provider must use the dedicated OAuth
+App named `SapphireAI`; its callback is
 `https://vtndflbwyjhpxdmuxzlb.supabase.co/auth/v1/callback`. Keep the client
 secret in GitHub and Supabase only, never in the repository or frontend build.
 
@@ -346,16 +326,3 @@ npx --yes supabase@2.116.0 functions deploy github-app-pull-requests --use-api
 
 The profile migration must be applied before releasing frontend profile sync.
 Deploying the Vercel frontend alone does not modify anything under `supabase/`.
-
-### Legacy GitHub Pages
-
-`.github/workflows/deploy.yml` is retained as a legacy deployment path but is
-currently blocked. It builds successfully and then fails because GitHub Pages
-is not enabled for the repository.
-
-Current deployment status (2026-08-29): the PR #10 build job succeeded and
-produced a Pages artifact, but deployment failed because GitHub Pages is not
-enabled for the repository. An owner/admin must open repository **Settings >
-Pages**, select **GitHub Actions** as the source, and rerun the failed workflow.
-The account used to create PR #10 can merge but receives `404` for Pages
-settings, so it cannot perform that administrative step.
