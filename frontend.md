@@ -312,7 +312,17 @@ User-facing changes also require browser QA against a real PR plus desktop and
 - Supabase Auth owns credentials, provider identities, and sessions.
 - `public.profiles` is the app-facing user record. It stores the user id,
   GitHub login, display name, avatar URL, timestamps, `plan`, trial start/end,
-  and the selected repository owner/name pair.
+  selected repository owner/name pair, role, company, and default review focus.
+- The authenticated profile view uses `?view=profile` and must retain the
+  current repository/scope parameters so returning to the review queue does not
+  reset the user's workspace context. It is linked from onboarding, queue, and
+  PR-review account surfaces.
+- GitHub login and avatar are provider-owned fields and may refresh on session
+  sync. Editable profile fields must survive that refresh; never overwrite a
+  customized display name with GitHub metadata during routine synchronization.
+- `review_focus` is a preference, not an authorization decision. Supported
+  values are `balanced`, `correctness`, `security`, `performance`, and
+  `maintainability`.
 - Profile RLS is owner-only: `auth.uid() = profiles.id` for select, insert, and
   update. Never authorize repository access from editable user metadata.
 - Repository selection is a preference, not authorization. Every workspace
@@ -322,6 +332,9 @@ User-facing changes also require browser QA against a real PR plus desktop and
   the same PR while retaining independent profile and review-state records.
 - Profile synchronization is best effort and must not prevent a user from
   viewing a public pull request when the profile API is temporarily unavailable.
+- Profile forms must normalize optional text, enforce the database's 80
+  character limit, expose pending/success/error states, and never render another
+  user's profile data.
 - Sign-in controls must show a pending state, reject duplicate clicks, render a
   recoverable error, and never leave an unhandled promise rejection.
 

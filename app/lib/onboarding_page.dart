@@ -11,6 +11,7 @@ import 'reviewer_identity.dart';
 import 'supabase_client.dart';
 import 'trial_entitlement.dart';
 import 'user_profile.dart';
+import 'user_profile_data.dart';
 
 class OnboardingPage {
   final web.HTMLElement outputElement;
@@ -18,6 +19,7 @@ class OnboardingPage {
 
   GitHubWorkspace? _workspace;
   TrialEntitlement? _entitlement;
+  UserProfile? _profile;
   String? _selectedRepository;
 
   OnboardingPage({
@@ -28,7 +30,7 @@ class OnboardingPage {
   Future<void> load() async {
     _renderLoading('Syncing your GitHub workspace');
     try {
-      await syncCurrentUserProfile();
+      _profile = await syncCurrentUserProfile();
       _entitlement = await loadTrialEntitlement();
       if (!_entitlement!.isActiveAt(DateTime.now())) {
         _renderExpired();
@@ -60,10 +62,12 @@ class OnboardingPage {
   void _render() {
     final workspace = _workspace!;
     final entitlement = _entitlement!;
-    final identity = ReviewerIdentity.fromMetadata(
-      metadata: supabase.auth.currentUser?.userMetadata,
-      email: supabase.auth.currentUser?.email,
-    );
+    final identity = _profile == null
+        ? ReviewerIdentity.fromMetadata(
+            metadata: supabase.auth.currentUser?.userMetadata,
+            email: supabase.auth.currentUser?.email,
+          )
+        : ReviewerIdentity.fromProfile(_profile!);
     final days = entitlement.daysRemainingAt(DateTime.now());
     final rows = StringBuffer();
     for (final repository in workspace.repositories) {
@@ -105,7 +109,7 @@ class OnboardingPage {
 <div class="onboarding-shell">
   <header class="onboarding-header">
     <a class="landing-brand" href="/">$sapphireMarkHtml<span>$productName</span></a>
-    <div class="onboarding-user"><span class="trial-pill">${entitlement.isPaid ? 'Team plan' : '$days days left in trial'}</span><strong>${_escapeHtml(identity.displayName)}</strong><button id="onboarding-sign-out" type="button">Sign out</button></div>
+    <div class="onboarding-user"><span class="trial-pill">${entitlement.isPaid ? 'Team plan' : '$days days left in trial'}</span><a href="${_escapeHtml(profileRoute(current: Uri.base).toString())}">${_escapeHtml(identity.displayName)}</a><button id="onboarding-sign-out" type="button">Sign out</button></div>
   </header>
   <main class="onboarding-main">
     <aside class="onboarding-progress" aria-label="Setup progress">

@@ -14,6 +14,7 @@ import 'reviewer_identity.dart';
 import 'supabase_client.dart';
 import 'trial_entitlement.dart';
 import 'user_profile.dart';
+import 'user_profile_data.dart';
 import 'workspace_scope.dart';
 
 /// Sets an element's HTML content. Duplicated from `review_page.dart`
@@ -61,6 +62,7 @@ class DashboardPage {
   GitHubWorkspace? _workspace;
   String? _username;
   String? _profileWarning;
+  UserProfile? _profile;
   String? _workspaceWarning;
   TrialEntitlement? _entitlement;
   bool _workspaceReconnectRequired = false;
@@ -93,7 +95,7 @@ class DashboardPage {
       }
 
       try {
-        await syncCurrentUserProfile();
+        _profile = await syncCurrentUserProfile();
       } catch (error) {
         _profileWarning = 'Account profile sync is temporarily unavailable.';
         web.console.warn('SapphireAI profile sync failed: $error'.toJS);
@@ -376,12 +378,7 @@ class DashboardPage {
 
   void _render() {
     final user = supabase.auth.currentUser;
-    final identity = user == null
-        ? null
-        : ReviewerIdentity.fromMetadata(
-            metadata: user.userMetadata,
-            email: user.email,
-          );
+    final identity = _dashboardIdentity(user);
     final buffer = StringBuffer();
     buffer.writeln('<div class="dashboard-shell">');
     _writeDashboardRail(buffer, identity);
@@ -553,12 +550,7 @@ class DashboardPage {
 
   void _renderPrivateFeedUnavailable({String? installUrl}) {
     final user = supabase.auth.currentUser;
-    final identity = user == null
-        ? null
-        : ReviewerIdentity.fromMetadata(
-            metadata: user.userMetadata,
-            email: user.email,
-          );
+    final identity = _dashboardIdentity(user);
     final buffer = StringBuffer('<div class="dashboard-shell">');
     _writeDashboardRail(buffer, identity);
     buffer.writeln('<main class="dashboard-main">');
@@ -634,6 +626,14 @@ class DashboardPage {
       '<strong>${_pullRequests.length}</strong>'
       '</a>',
     );
+    if (identity != null) {
+      buffer.writeln(
+        '<a class="dashboard-rail-link" href="${_escapeHtml(profileRoute(current: Uri.base).toString())}">'
+        '<span class="profile-rail-icon" aria-hidden="true"><i></i></span>'
+        '<span>Profile</span>'
+        '</a>',
+      );
+    }
     buffer.writeln('</nav>');
     buffer.writeln('<div class="dashboard-rail-repo">');
     buffer.writeln('<span class="dashboard-rail-label">Current scope</span>');
@@ -649,6 +649,9 @@ class DashboardPage {
       buffer.writeln('<span>Mode</span>');
       buffer.writeln('<strong>Local preview</strong>');
     } else {
+      buffer.writeln(
+        '<a class="dashboard-account-profile" href="${_escapeHtml(profileRoute(current: Uri.base).toString())}">',
+      );
       buffer.writeln('<span>Reviewer</span>');
       buffer.writeln('<strong>${_escapeHtml(identity.displayName)}</strong>');
       if (_entitlement != null) {
@@ -656,6 +659,7 @@ class DashboardPage {
           '<small class="trial-access-label">${_escapeHtml(_trialAccessLabel)}</small>',
         );
       }
+      buffer.writeln('</a>');
       buffer.writeln(
         '<button id="dashboard-sign-out" aria-label="Sign out ${_escapeHtml(identity.displayName)}">Sign out</button>',
       );
@@ -668,6 +672,18 @@ class DashboardPage {
     if (entitlement == null) return '';
     if (entitlement.isPaid) return 'Team plan';
     return '${entitlement.daysRemainingAt(DateTime.now())} days left in trial';
+  }
+
+  ReviewerIdentity? _dashboardIdentity(dynamic user) {
+    if (user == null) return null;
+    final profile = _profile;
+    if (profile == null) {
+      return ReviewerIdentity.fromMetadata(
+        metadata: user.userMetadata,
+        email: user.email,
+      );
+    }
+    return ReviewerIdentity.fromProfile(profile);
   }
 
   void _writeDashboardTopbar(StringBuffer buffer, {bool feedPending = false}) {

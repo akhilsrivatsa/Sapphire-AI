@@ -55,11 +55,44 @@ Uri reviewRoute({
   });
 }
 
+/// Opens the authenticated account profile while retaining enough workspace
+/// context to return to the same review queue.
+Uri profileRoute({required Uri current}) {
+  final params = current.queryParameters;
+  final owner = params['owner'];
+  final repo = params['repo'];
+  final hasRepository = owner != null && repo != null;
+  return _route(current, {
+    if (hasRepository) 'owner': owner,
+    if (hasRepository) 'repo': repo,
+    if (hasRepository && params['scope'] != null) 'scope': params['scope']!,
+    if (hasRepository && params['workspace_owner'] != null)
+      'workspace_owner': params['workspace_owner']!,
+    'view': 'profile',
+  });
+}
+
+/// Returns from the profile to the queue that opened it, or to onboarding when
+/// the user has not selected a repository yet.
+Uri profileReturnRoute({required Uri current}) {
+  final params = current.queryParameters;
+  final owner = params['owner'];
+  final repo = params['repo'];
+  final hasRepository = owner != null && repo != null;
+  return _route(current, {
+    if (hasRepository) 'owner': owner,
+    if (hasRepository) 'repo': repo,
+    if (hasRepository && params['scope'] != null) 'scope': params['scope']!,
+    if (hasRepository && params['workspace_owner'] != null)
+      'workspace_owner': params['workspace_owner']!,
+  });
+}
+
 Uri _route(Uri current, Map<String, String> queryParameters) => Uri(
   scheme: current.scheme,
   userInfo: current.userInfo.isEmpty ? null : current.userInfo,
   host: current.host,
   port: current.hasPort ? current.port : null,
   path: current.path,
-  queryParameters: queryParameters,
+  queryParameters: queryParameters.isEmpty ? null : queryParameters,
 );

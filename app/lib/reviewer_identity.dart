@@ -1,3 +1,5 @@
+import 'user_profile_data.dart';
+
 /// Display-ready identity for the GitHub account reviewing a pull request.
 class ReviewerIdentity {
   final String displayName;
@@ -42,6 +44,23 @@ class ReviewerIdentity {
       supportingText: supportingText,
       initials: _initialsFor(initialSource),
       avatarUrl: _safeAvatarUrl(metadata?['avatar_url']),
+    );
+  }
+
+  factory ReviewerIdentity.fromProfile(UserProfile profile) {
+    final detail = [
+      profile.roleTitle,
+      profile.company,
+    ].whereType<String>().where((value) => value.isNotEmpty).join(' at ');
+    return ReviewerIdentity(
+      displayName: profile.displayName,
+      supportingText: detail.isNotEmpty
+          ? detail
+          : profile.githubLogin == null
+          ? 'Signed in with GitHub'
+          : '@${profile.githubLogin}',
+      initials: _initialsFor(profile.displayName),
+      avatarUrl: _safeAvatarUrl(profile.avatarUrl),
     );
   }
 }
