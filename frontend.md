@@ -88,6 +88,13 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
   the user requests reduced motion.
 - Show concise reasoning summaries and observable events. Never request, store,
   or display private hidden chain-of-thought.
+- The public landing page must express SapphireAI's own product model: change
+  map, context trace, evidence, and reviewer state. References may inform the
+  funnel, but must not be mirrored in hero composition, copy, mockup framing,
+  section order, visual identity, or interaction design.
+- Do not fabricate customer logos, usage metrics, testimonials, risk scores, or
+  review outcomes. Illustrative product previews must be clearly self-contained;
+  authenticated queues and review routes always use live data.
 
 ## Pull request feed contracts
 
