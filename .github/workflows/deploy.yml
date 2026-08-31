@@ -1,52 +1,59 @@
-name: Deploy app to GitHub Pages
+name: Deploy SapphireAI production
 
 on:
   push:
     branches: [master]
-    paths:
-      - "app/**"
-      - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: vercel-production
   cancel-in-progress: false
 
 jobs:
-  build:
+  deploy:
+    name: Build and deploy production
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: dart-lang/setup-dart@v1
-      - run: dart pub get
-      - run: dart pub global activate webdev
-      - run: |
-          export PATH="$HOME/.pub-cache/bin:$PATH"
-          webdev build --release
-      # Only the files actually needed to run the app — build_web_compilers
-      # also copies unrelated dev-tooling package assets into build/ that
-      # the deployed app never uses.
-      - run: |
-          mkdir -p dist
-          cp build/index.html build/main.dart.js build/styles.css dist/
-      - uses: actions/upload-pages-artifact@v3
         with:
-          path: app/dist
+          sdk: 3.13.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/deploy-pages@v4
-        id: deployment
+      - name: Require the Vercel deployment token
+        run: |
+          if [[ -z "$VERCEL_TOKEN" ]]; then
+            echo "Repository secret VERCEL_TOKEN is required." >&2
+            exit 1
+          fi
+
+      - name: Verify application
+        working-directory: app
+        run: |
+          dart pub get
+          dart analyze
+          dart test
+          dart pub global activate webdev
+
+      - name: Deploy merged commit to Vercel production
+        id: deploy
+        run: |
+          deployment_json="$(VERCEL_JSON_OUTPUT=1 ./scripts/deploy-vercel-production.sh)"
+          deployment_url="$(jq -r '.deployment.url // .url // empty' <<<"$deployment_json")"
+          if [[ -z "$deployment_url" ]]; then
+            echo "Vercel did not return a deployment URL." >&2
+            exit 1
+          fi
+          echo "url=$deployment_url" >> "$GITHUB_OUTPUT"
+          echo "### Production deployment" >> "$GITHUB_STEP_SUMMARY"
+          echo "[$deployment_url]($deployment_url)" >> "$GITHUB_STEP_SUMMARY"
