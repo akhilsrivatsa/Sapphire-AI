@@ -18,7 +18,6 @@ import 'navigation_routes.dart';
 import 'persistence.dart';
 import 'reviewer_identity.dart';
 import 'supabase_client.dart';
-import 'tree_sitter/pr_analysis.dart';
 import 'trial_entitlement.dart';
 import 'user_profile.dart';
 import 'user_profile_data.dart';
@@ -64,12 +63,6 @@ class ReviewPage {
   final Set<String> _collapsedGroups = {};
 
   AgentContextFilter _agentContextFilter = AgentContextFilter.all;
-
-  /// Which kind of code to narrow the queue to (from tree-sitter
-  /// classification -- `function` / `class` / `variable`), or null for
-  /// "every kind". Applies together with [_agentContextFilter], not
-  /// instead of it -- both are independent facets of the same list.
-  String? _codeKindFilter;
 
   String? _openAgentContextSectionId;
   String? _accountError;
@@ -195,7 +188,6 @@ class ReviewPage {
 
     final Map<String, String> sectionIdByStableId;
     final Map<String, ReviewStatus> savedState;
-    Map<String, SectionCodeContext> codeContextByStableId;
     Map<String, AgentContext> agentContextByStableId;
     String? pullRequestId;
     if (persistReviewState) {
@@ -226,19 +218,6 @@ class ReviewPage {
     }
 
     try {
-      codeContextByStableId = await analyzeChangedFiles(
-        files,
-        chunksByFilePath,
-      );
-    } catch (e) {
-      // Best-effort feature -- classification/relationship data is a
-      // labeling aid, not something the rest of the review flow depends
-      // on, so a failure here shouldn't block showing the PR at all.
-      web.console.error('Tree-sitter analysis failed: $e'.toJS);
-      codeContextByStableId = {};
-    }
-
-    try {
       // Real PRs with persistence on read from Supabase -- real access
       // control, not a git file anyone with repo access can read
       // forever. Preview mode has no pull_request_id to key off (it
@@ -259,7 +238,6 @@ class ReviewPage {
       final stableId = entry.key;
       final chunk = entry.value;
       final sectionId = sectionIdByStableId[stableId]!;
-      final codeContext = codeContextByStableId[stableId];
       _sections.add(
         Section(
           id: sectionId,
@@ -267,10 +245,6 @@ class ReviewPage {
           startLine: chunk.startLine,
           endLine: chunk.endLine,
           isSimple: chunk.isSimple,
-          codeKind: codeContext?.kind,
-          relatedSectionIds: codeContext?.relatedStableIds
-              .map((id) => sectionIdByStableId[id]!)
-              .toSet(),
           status: savedState[sectionId], // null if this section hasn't been reviewed before
         ),
       );
@@ -455,10 +429,6 @@ class ReviewPage {
             _agentContextBySectionId[section.id],
             _agentContextFilter,
           ),
-        )
-        .where(
-          (section) =>
-              _codeKindFilter == null || section.codeKind == _codeKindFilter,
         )
         .toList();
     final allFilePaths = _filePathsFor(_sections);
@@ -701,26 +671,6 @@ class ReviewPage {
       }
       buffer.writeln('</div>');
     }
-    if (_sections.any((s) => s.codeKind != null)) {
-      buffer.writeln(
-        '<div class="context-filters" role="group" aria-label="Filter by code kind">',
-      );
-      const kindLabels = {
-        null: 'All kinds',
-        'function': 'Functions',
-        'class': 'Classes',
-        'variable': 'Variables',
-      };
-      for (final kind in const [null, 'function', 'class', 'variable']) {
-        final selected = kind == _codeKindFilter;
-        final label = kindLabels[kind]!;
-        buffer.writeln(
-          '<button class="context-filter${selected ? ' context-filter-active' : ''}" '
-          'data-kind-filter="${kind ?? 'all'}" aria-pressed="$selected">$label</button>',
-        );
-      }
-      buffer.writeln('</div>');
-    }
     buffer.writeln('</header>');
     return buffer.toString();
   }
@@ -883,11 +833,6 @@ class ReviewPage {
     if (section.isSimple) {
       buffer.writeln('<span class="simple-badge">quick</span>');
     }
-    if (section.codeKind != null) {
-      buffer.writeln(
-        '<span class="kind-badge kind-badge-${section.codeKind}">${section.codeKind}</span>',
-      );
-    }
     if (agentContext != null) {
       buffer.writeln(
         '<span class="provenance-badge provenance-${agentContext.provenance.value}">'
@@ -907,9 +852,6 @@ class ReviewPage {
       );
     }
     buffer.writeln('</div>');
-    if (section.relatedSectionIds.isNotEmpty) {
-      buffer.writeln(_renderRelatedLinks(section.relatedSectionIds));
-    }
     buffer.writeln('<pre class="diff">${_renderDiffLines(diffText)}</pre>');
     buffer.writeln('<div class="section-actions">');
     if (section.isSimple && section.status == null) {
@@ -1136,22 +1078,6 @@ class ReviewPage {
         }).toJS,
       );
     }
-
-    final kindFilterButtons = outputElement.querySelectorAll(
-      'button[data-kind-filter]',
-    );
-    for (var i = 0; i < kindFilterButtons.length; i++) {
-      final button = kindFilterButtons.item(i) as web.HTMLButtonElement;
-      final kindValue = button.getAttribute('data-kind-filter')!;
-      button.addEventListener(
-        'click',
-        ((web.Event _) {
-          _codeKindFilter = kindValue == 'all' ? null : kindValue;
-          _closeOpenDrawerIfNowFiltered();
-          _render();
-        }).toJS,
-      );
-    }
   }
 
   /// Closes the open agent-context drawer if the section it belongs to
@@ -1160,11 +1086,11 @@ class ReviewPage {
   void _closeOpenDrawerIfNowFiltered() {
     final openSectionId = _openAgentContextSectionId;
     if (openSectionId == null) return;
-    final openSection = _sections.firstWhere((s) => s.id == openSectionId);
     final openContext = _agentContextBySectionId[openSectionId];
-    final stillMatches =
-        matchesAgentContextFilter(openContext, _agentContextFilter) &&
-        (_codeKindFilter == null || openSection.codeKind == _codeKindFilter);
+    final stillMatches = matchesAgentContextFilter(
+      openContext,
+      _agentContextFilter,
+    );
     if (!stillMatches) {
       _openAgentContextSectionId = null;
     }
@@ -1372,25 +1298,6 @@ class ReviewPage {
     }
     flushGroup();
 
-    return buffer.toString();
-  }
-
-  /// Renders clickable chips for sections that plausibly relate to this
-  /// one (a definition and its within-diff usages) -- clicking one jumps
-  /// straight to it, using the section-level anchor ids set in
-  /// [_renderSection]. A guess to help pick review order, not a
-  /// guarantee, so it's labeled "may relate to" rather than stated
-  /// flatly.
-  String _renderRelatedLinks(Set<String> relatedSectionIds) {
-    final buffer = StringBuffer();
-    buffer.writeln('<div class="related-links">May relate to: ');
-    for (final relatedId in relatedSectionIds) {
-      final related = _sections.firstWhere((s) => s.id == relatedId);
-      buffer.writeln(
-        '<a href="#section-$relatedId" class="related-chip">${_escapeHtml(_basename(related.filePath))}</a>',
-      );
-    }
-    buffer.writeln('</div>');
     return buffer.toString();
   }
 

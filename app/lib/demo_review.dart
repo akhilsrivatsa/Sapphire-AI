@@ -39,8 +39,6 @@ DemoReviewData buildAgentContextDemo() {
         startLine: 42,
         endLine: 58,
         isSimple: false,
-        codeKind: 'function',
-        relatedSectionIds: {testId},
       ),
       Section(
         id: retryId,
@@ -48,8 +46,6 @@ DemoReviewData buildAgentContextDemo() {
         startLine: 91,
         endLine: 118,
         isSimple: false,
-        codeKind: 'function',
-        relatedSectionIds: {testId, telemetryId},
         status: ReviewStatus.needsChanges,
       ),
       Section(
@@ -58,7 +54,6 @@ DemoReviewData buildAgentContextDemo() {
         startLine: 12,
         endLine: 24,
         isSimple: true,
-        codeKind: 'function',
       ),
       Section(
         id: testId,
@@ -66,8 +61,6 @@ DemoReviewData buildAgentContextDemo() {
         startLine: 130,
         endLine: 172,
         isSimple: false,
-        codeKind: 'function',
-        relatedSectionIds: {validationId, retryId},
         status: ReviewStatus.lgtm,
       ),
       Section(

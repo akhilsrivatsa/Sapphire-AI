@@ -1534,7 +1534,6 @@ summary:focus-visible {
 }
 
 .simple-badge,
-.kind-badge,
 .provenance-badge,
 .disagreement-badge,
 .confidence {
@@ -1553,12 +1552,6 @@ summary:focus-visible {
   border-color: #bfe0c9;
   background: var(--success-soft);
   color: var(--success);
-}
-
-.kind-badge {
-  border-color: #c8d7cf;
-  background: #edf2ee;
-  color: #4c6154;
 }
 
 .provenance-agent {
@@ -1614,29 +1607,6 @@ summary:focus-visible {
   border-radius: 50%;
   background: var(--signal);
   box-shadow: 0 0 0 3px rgba(10, 167, 121, 0.13);
-}
-
-.related-links {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  padding: 9px 12px 0;
-  color: var(--faint);
-  font-size: 10px;
-}
-
-.related-chip {
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: var(--signal-soft);
-  color: var(--signal-dark);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.related-chip:hover {
-  text-decoration: underline;
 }
 
 pre.diff {
