@@ -70,7 +70,8 @@ jobs:
         with:
           script: |
             const marker = '<!-- sapphire-ai-vercel-preview -->';
-            const body = `${marker}\n### SapphireAI preview\n\n[Open this pull request's Vercel preview](${process.env.PREVIEW_URL})\n\nUpdated for commit \`${context.sha.slice(0, 7)}\`.`;
+            const headSha = context.payload.pull_request.head.sha.slice(0, 7);
+            const body = `${marker}\n### SapphireAI preview\n\n[Open this pull request's Vercel preview](${process.env.PREVIEW_URL})\n\nUpdated for commit \`${headSha}\`.`;
             const comments = await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -95,4 +96,3 @@ jobs:
                 body,
               });
             }
-
