@@ -14,6 +14,7 @@ import 'brand.dart';
 import 'code_classification.dart';
 import 'demo_review.dart';
 import 'diff.dart';
+import 'explain_block.dart';
 import 'models.dart';
 import 'navigation_routes.dart';
 import 'persistence.dart';
@@ -73,6 +74,29 @@ class ReviewPage {
   String? _codeKindFilter;
 
   String? _openAgentContextSectionId;
+
+  /// Every changed file in this PR -- kept around (not just a local
+  /// variable in [load]) so an "explain this block" click can look up and
+  /// lazily fetch that one file's real content on demand, rather than
+  /// eagerly fetching every file's content up front.
+  List<ChangedFile> _files = [];
+  final ExplainBlockClient _explainBlockClient = const ExplainBlockClient();
+
+  /// Cached "explain this block" results, by section id -- fetched once
+  /// per section and kept for the rest of this page view (re-opening the
+  /// panel doesn't refetch). A variable-trace follow-up request replaces
+  /// the cached result for that section with one that also carries a
+  /// [ExplainBlockResult.stateTrace].
+  final Map<String, ExplainBlockResult> _explainResultsBySectionId = {};
+  final Set<String> _explainLoadingSectionIds = {};
+  final Map<String, String> _explainErrorsBySectionId = {};
+
+  /// Which sections currently have their "explain this block" panel open
+  /// -- more than one can be open at once, unlike the single-drawer agent
+  /// context panel, since these are small inline panels, not a page-wide
+  /// side drawer.
+  final Set<String> _openExplainSectionIds = {};
+
   String? _accountError;
   TrialEntitlement? _entitlement;
   UserProfile? _profile;
@@ -172,6 +196,8 @@ class ReviewPage {
       );
       return;
     }
+
+    _files = files;
 
     final chunksByStableId = <String, DiffChunk>{};
     for (final file in files) {
@@ -600,6 +626,7 @@ class ReviewPage {
     _attachButtonListeners();
     _attachGroupToggleListeners();
     _attachAgentContextListeners();
+    _attachExplainListeners();
     _attachFilterListeners();
     _attachReviewerAccountListeners();
     _attachFileTrackingListeners();
@@ -910,11 +937,19 @@ class ReviewPage {
         '<span class="agent-context-pulse"></span>Agent context</button>',
       );
     }
+    final explainOpen = _openExplainSectionIds.contains(section.id);
+    buffer.writeln(
+      '<button class="explain-btn${explainOpen ? ' explain-btn-active' : ''}" '
+      'data-explain-section-id="${section.id}" aria-expanded="$explainOpen">Explain</button>',
+    );
     buffer.writeln('</div>');
     if (section.relatedSectionIds.isNotEmpty) {
       buffer.writeln(_renderRelatedLinks(section.relatedSectionIds));
     }
     buffer.writeln('<pre class="diff">${_renderDiffLines(diffText)}</pre>');
+    if (explainOpen) {
+      buffer.writeln(_renderExplainPanel(section));
+    }
     buffer.writeln('<div class="section-actions">');
     if (section.isSimple && section.status == null) {
       // One-click shortcut for trivial sections — skips picking through the
@@ -1120,6 +1155,96 @@ class ReviewPage {
           _render();
         }).toJS,
       );
+    }
+  }
+
+  /// Wires the "Explain" button, its retry action, and the per-variable
+  /// trace buttons inside an open explain panel.
+  void _attachExplainListeners() {
+    final explainButtons = outputElement.querySelectorAll('button.explain-btn');
+    for (var i = 0; i < explainButtons.length; i++) {
+      final button = explainButtons.item(i) as web.HTMLButtonElement;
+      final sectionId = button.getAttribute('data-explain-section-id')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          final opening = !_openExplainSectionIds.contains(sectionId);
+          if (opening) {
+            _openExplainSectionIds.add(sectionId);
+            if (!_explainResultsBySectionId.containsKey(sectionId)) {
+              unawaited(_fetchExplanation(sectionId));
+            }
+          } else {
+            _openExplainSectionIds.remove(sectionId);
+          }
+          _render();
+        }).toJS,
+      );
+    }
+
+    final retryButtons = outputElement.querySelectorAll('button.explain-retry');
+    for (var i = 0; i < retryButtons.length; i++) {
+      final button = retryButtons.item(i) as web.HTMLButtonElement;
+      final sectionId = button.getAttribute('data-explain-section-id')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) => unawaited(_fetchExplanation(sectionId))).toJS,
+      );
+    }
+
+    final traceButtons = outputElement.querySelectorAll(
+      'button.explain-trace-btn',
+    );
+    for (var i = 0; i < traceButtons.length; i++) {
+      final button = traceButtons.item(i) as web.HTMLButtonElement;
+      final sectionId = button.getAttribute('data-explain-section-id')!;
+      final variableName = button.getAttribute('data-variable-name')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) => unawaited(
+          _fetchExplanation(sectionId, variableName: variableName),
+        )).toJS,
+      );
+    }
+  }
+
+  /// Fetches (or re-fetches, for a variable-trace follow-up) an
+  /// explanation for one section. Resolves that section's file content
+  /// lazily -- only when a reviewer actually asks, never up front for
+  /// every file, per this feature's on-demand-only rule.
+  Future<void> _fetchExplanation(String sectionId, {String? variableName}) async {
+    final section = _sections.firstWhere((s) => s.id == sectionId);
+    _explainLoadingSectionIds.add(sectionId);
+    _explainErrorsBySectionId.remove(sectionId);
+    _render();
+
+    try {
+      final file = _files.firstWhere(
+        (f) => f.path == section.filePath,
+        orElse: () => throw StateError('file not found'),
+      );
+      final content = await resolveRawContent(file);
+      if (content == null) {
+        throw const ExplainBlockUnavailable(
+          'This file\'s content could not be loaded.',
+        );
+      }
+      final result = await _explainBlockClient.explain(
+        filePath: section.filePath,
+        content: content,
+        startLine: section.startLine,
+        endLine: section.endLine,
+        variableName: variableName,
+      );
+      _explainResultsBySectionId[sectionId] = result;
+    } on ExplainBlockUnavailable catch (e) {
+      _explainErrorsBySectionId[sectionId] = e.message;
+    } catch (_) {
+      _explainErrorsBySectionId[sectionId] =
+          'Could not get an explanation right now.';
+    } finally {
+      _explainLoadingSectionIds.remove(sectionId);
+      _render();
     }
   }
 
@@ -1376,6 +1501,75 @@ class ReviewPage {
     }
     flushGroup();
 
+    return buffer.toString();
+  }
+
+  /// Renders the on-demand "explain this block" panel for one section --
+  /// a loading state while the request is in flight, an error with a
+  /// retry action if it failed, or the explanation plus (once loaded)
+  /// clickable variable chips that fetch a concrete state trace for
+  /// whichever one the reviewer asks about.
+  String _renderExplainPanel(Section section) {
+    final buffer = StringBuffer('<div class="explain-panel">');
+
+    if (_explainLoadingSectionIds.contains(section.id)) {
+      buffer.writeln(
+        '<div class="explain-loading"><span class="spinner-small"></span>Explaining…</div>',
+      );
+      buffer.writeln('</div>');
+      return buffer.toString();
+    }
+
+    final error = _explainErrorsBySectionId[section.id];
+    if (error != null) {
+      buffer.writeln(
+        '<p class="explain-error">${_escapeHtml(error)} '
+        '<button class="explain-retry" data-explain-section-id="${section.id}">Try again</button></p>',
+      );
+      buffer.writeln('</div>');
+      return buffer.toString();
+    }
+
+    final result = _explainResultsBySectionId[section.id];
+    if (result == null) {
+      buffer.writeln('</div>');
+      return buffer.toString();
+    }
+
+    buffer.writeln(
+      '<p class="explain-text">${_escapeHtml(result.explanation)}</p>',
+    );
+    if (result.notableVariables.isNotEmpty) {
+      buffer.writeln('<div class="explain-variables"><span>Trace a variable:</span>');
+      for (final variable in result.notableVariables) {
+        final active = result.stateTrace?.variableName == variable;
+        buffer.writeln(
+          '<button class="explain-trace-btn${active ? ' explain-trace-btn-active' : ''}" '
+          'data-explain-section-id="${section.id}" data-variable-name="${_escapeHtml(variable)}">'
+          '${_escapeHtml(variable)}</button>',
+        );
+      }
+      buffer.writeln('</div>');
+    }
+
+    final trace = result.stateTrace;
+    if (trace != null) {
+      buffer.writeln(
+        '<div class="explain-trace"><h4>How `${_escapeHtml(trace.variableName)}` changes</h4>',
+      );
+      for (final example in trace.examples) {
+        buffer.writeln(
+          '<div class="explain-trace-example"><strong>${_escapeHtml(example.scenario)}</strong><ol>',
+        );
+        for (final step in example.steps) {
+          buffer.writeln('<li>${_escapeHtml(step)}</li>');
+        }
+        buffer.writeln('</ol></div>');
+      }
+      buffer.writeln('</div>');
+    }
+
+    buffer.writeln('</div>');
     return buffer.toString();
   }
 

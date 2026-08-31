@@ -147,6 +147,14 @@ Structural classification for a PR's changed files — what kind of code each pa
 - Dart caller: `analyzeChangedFiles` (`app/lib/code_classification.dart`), same function name and signature the old tree-sitter version used, so `review_page.dart`'s integration is effectively a drop-in swap. The actual definition/reference-matching logic (full-range containment, not midpoint; cross-file name matching) lives in `app/lib/code_classification_contract.dart`, kept free of any Supabase/browser import so it's unit-testable without a real network call (`app/test/code_classification_test.dart`).
 - **Blocked on**: a `GEMINI_API_KEY` Supabase secret (not set yet) and deployment (`supabase functions deploy classify-pr --project-ref vtndflbwyjhpxdmuxzlb`) — this session's shell has no `SUPABASE_ACCESS_TOKEN`, so deployment needs to happen from wherever that's available.
 
+### `explain-block` (2026-08-31, written but not yet deployed)
+Explains one selected block of a diff, on demand — the primary "understand this code" interaction from the "Planned" section's Phase A, and the "no unsolicited output" rule in practice: nothing runs until a reviewer clicks. Also handles the variable-state-trace follow-up (concrete example scenarios, not an abstract description). Gemini (`gemini-2.5-flash`), same as `classify-pr`.
+- **Request**: `POST { filePath: string, content: string, startLine: number, endLine: number, variableName?: string }` — full file content sent directly by the frontend, fetched lazily only for the file a reviewer actually clicked "Explain" on (never eagerly for every file, unlike `classify-pr`).
+- **Success (200)**: `{ explanation: string, notableVariables: string[], stateTrace: { variableName, examples: [{ scenario, steps: string[] }] } | null }`. `stateTrace` is only present when `variableName` was in the request.
+- **Not configured (501)** / **other failures**: same shape as `classify-pr` above.
+- Dart caller: `ExplainBlockClient` (`app/lib/explain_block.dart`). Response parsing lives in `app/lib/explain_block_contract.dart`, same no-Supabase-import pattern, unit tested (`app/test/explain_block_contract_test.dart`).
+- **Blocked on**: same as `classify-pr` — `GEMINI_API_KEY` and Supabase deploy access.
+
 ## Public REST calls the frontend makes directly (no Edge Function involved)
 
 For public repos, straight from the browser, unauthenticated:
@@ -182,12 +190,12 @@ Still open:
 
 ### Phase A — really understanding the code (highest priority)
 
-- **Structural classification** (variables, functions, if/else, switch, loops) and **call graph / who-calls-whom / entry point**: the one eager call — runs per file/PR on load, fed line-numbered source, returning classified spans plus call edges. `explain-pr` (`supabase/functions/explain-pr/`) already has the entry-point + ordered-flows shape for the call-graph/entry-point half; needs the classification fields added and a full rewrite onto Gemini.
-- **Explain just this block, on demand**: the primary interaction — the user hovers/selects a specific line or block and asks for a plain-English explanation of just that, not the whole PR. No AI fluff, no unsolicited narrative. This replaces "explain the whole PR" as the main product surface; the old whole-PR flow can stay as a secondary/optional view, not the default.
-- **How a variable's state changes**: still the hard one even LLM-first — same on-demand model, scoped to whatever block the user is asking about, one function or one diff hunk at a time, never the whole repo.
+- ✅ **Structural classification** (variables, functions, if/else, switch, loops) and **call graph / who-calls-whom / entry point**: built 2026-08-31 as `classify-pr` (PR #31) — the one eager call, runs per file/PR on load, fed line-numbered source, returning classified spans plus call edges across 5 kinds. Not deployed yet (needs `GEMINI_API_KEY` + Supabase deploy access). See `docs/changes/0022-gemini-code-classification.md`.
+- ✅ **Explain just this block, on demand**, and **how a variable's state changes**: built together 2026-08-31 as `explain-block` — an "Explain" button per section, plain-English explanation of just that block, plus clickable variable chips that fetch 2-3 concrete example scenarios tracing that variable's actual value step by step (not an abstract narration). Not deployed yet (same blockers as `classify-pr`). See `docs/changes/0023-gemini-explain-block.md`. The old whole-PR flow (`explain-pr`, still Anthropic-based) remains a secondary/optional view, not migrated to Gemini yet.
 - **Flagging complicated/risky code paths**: on-demand judgment call on the selected block (why it's risky, in plain English), not a background scan that flags things unprompted.
 - **Diagrams (DAGs) for a highlighted section**: also on demand, triggered by a selection — Gemini-generated diagram structure for just that block's relationships, not a whole-PR diagram rendered upfront.
 - **Agent prompts/reasoning per diff section**: already done — this is Phase 11 (`ai_contexts` / `ai_context_activities` / `ai_context_evidence`, see above). Nothing new needed here beyond UI polish.
+- **Flagged, not scoped yet (2026-08-31): a "live debugger" in the review window.** Two very different things this could mean, raised by the user but not yet decided between: (1) a *simulated* step-through where Gemini reports plausible variable values at each step, styled as a debugger UI, clearly labeled as a guess — buildable with the same pattern as everything else here; (2) *real* code execution with real breakpoints, which means a sandboxed runtime per language and a real security boundary for running untrusted third-party PR code — a separate, much larger infrastructure project, not a fit for the current Gemini-first work. Revisit once the rest of Phase A is done.
 
 ### Phase B — comments and private notes
 
