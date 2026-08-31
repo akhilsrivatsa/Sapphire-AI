@@ -34,6 +34,10 @@ JSON
 args=(deploy --prebuilt --yes --archive=tgz --cwd "$deploy_dir")
 if [[ "$target" == "production" ]]; then
   args+=(--prod)
+else
+  # PR previews are review artifacts and must be reachable by external
+  # reviewers even when the Vercel team defaults new projects to protection.
+  args+=(--public)
 fi
 if [[ "${VERCEL_JSON_OUTPUT:-0}" == "1" ]]; then
   args+=(--json)
