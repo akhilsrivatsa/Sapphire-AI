@@ -4,6 +4,13 @@ import 'package:http/http.dart' as http;
 
 import 'code_host.dart';
 
+const _githubCacheLifetime = Duration(minutes: 2);
+final Map<String, _TimedGitHubValue<List<PullRequestSummary>>>
+_pullRequestCache = {};
+final Map<String, Future<List<PullRequestSummary>>> _pullRequestLoads = {};
+final Map<String, _TimedGitHubValue<List<ChangedFile>>> _changedFileCache = {};
+final Map<String, Future<List<ChangedFile>>> _changedFileLoads = {};
+
 /// The only file in the app that's allowed to know GitHub's specific API
 /// shape (URLs, JSON field names). Everything else talks to this through
 /// the plain [CodeHostAdapter] interface instead.
@@ -17,6 +24,29 @@ class GitHubAdapter implements CodeHostAdapter, PullRequestFeed {
   /// more left).
   @override
   Future<List<ChangedFile>> fetchPullRequestFiles(
+    String owner,
+    String repo,
+    int number,
+  ) {
+    final key = '${owner.toLowerCase()}/${repo.toLowerCase()}#$number';
+    final cached = _changedFileCache[key];
+    if (cached != null && cached.isFresh) return Future.value(cached.value);
+    final pending = _changedFileLoads[key];
+    if (pending != null) return pending;
+    final load = _fetchPullRequestFiles(owner, repo, number).then((files) {
+      final stableFiles = List<ChangedFile>.unmodifiable(files);
+      _changedFileCache[key] = _TimedGitHubValue(stableFiles);
+      return stableFiles;
+    });
+    _changedFileLoads[key] = load;
+    return load.whenComplete(() {
+      if (identical(_changedFileLoads[key], load)) {
+        _changedFileLoads.remove(key);
+      }
+    });
+  }
+
+  Future<List<ChangedFile>> _fetchPullRequestFiles(
     String owner,
     String repo,
     int number,
@@ -71,6 +101,28 @@ class GitHubAdapter implements CodeHostAdapter, PullRequestFeed {
   Future<List<PullRequestSummary>> fetchOpenPullRequests({
     required String owner,
     required String repo,
+  }) {
+    final key = '${owner.toLowerCase()}/${repo.toLowerCase()}';
+    final cached = _pullRequestCache[key];
+    if (cached != null && cached.isFresh) return Future.value(cached.value);
+    final pending = _pullRequestLoads[key];
+    if (pending != null) return pending;
+    final load = _fetchOpenPullRequests(owner: owner, repo: repo).then((prs) {
+      final stablePullRequests = List<PullRequestSummary>.unmodifiable(prs);
+      _pullRequestCache[key] = _TimedGitHubValue(stablePullRequests);
+      return stablePullRequests;
+    });
+    _pullRequestLoads[key] = load;
+    return load.whenComplete(() {
+      if (identical(_pullRequestLoads[key], load)) {
+        _pullRequestLoads.remove(key);
+      }
+    });
+  }
+
+  Future<List<PullRequestSummary>> _fetchOpenPullRequests({
+    required String owner,
+    required String repo,
   }) async {
     final pullRequests = <PullRequestSummary>[];
     var page = 1;
@@ -122,6 +174,16 @@ class GitHubAdapter implements CodeHostAdapter, PullRequestFeed {
 
     return pullRequests;
   }
+}
+
+class _TimedGitHubValue<T> {
+  final T value;
+  final DateTime storedAt;
+
+  _TimedGitHubValue(this.value) : storedAt = DateTime.now();
+
+  bool get isFresh =>
+      DateTime.now().difference(storedAt) < _githubCacheLifetime;
 }
 
 /// Converts GitHub's redirecting raw URL into its CORS-enabled equivalent.

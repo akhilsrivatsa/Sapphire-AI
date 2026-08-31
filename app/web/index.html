@@ -11,26 +11,26 @@
     <title>SapphireAI</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="styles.css">
-    <script type="module">
-      // Loads the tree-sitter JS runtime once and exposes it at a fixed
-      // global path Dart's @JS() interop can bind to directly.
-      // `window.treeSitterReady` is a promise Dart awaits first, since
-      // script-tag execution order isn't guaranteed between a classic
-      // deferred script and a module script.
-      //
+    <script>
+      // Code analysis is only needed inside a PR review. Keep the parser and
+      // its WASM binary off landing, onboarding, queue, and profile routes.
       // Pinned to 0.25.x deliberately, not the latest 0.26.x -- newer
       // web-tree-sitter versions changed their WASM ABI in a way that's
       // incompatible with the prebuilt language grammars this app loads
       // (from the tree-sitter-wasms package, which hasn't been rebuilt
       // against the newer ABI). 0.25.x is the last version that still
       // works with those grammar files.
-      import { Parser, Language } from 'https://unpkg.com/web-tree-sitter@0.25.10/tree-sitter.js';
-      window.treeSitterReady = Parser.init({
-        locateFile: () => 'https://unpkg.com/web-tree-sitter@0.25.10/tree-sitter.wasm',
-      }).then(() => {
-        window.TreeSitterParser = Parser;
-        window.TreeSitterLanguage = Language;
-      });
+      window.loadTreeSitter = () => {
+        if (window.treeSitterReady) return window.treeSitterReady;
+        window.treeSitterReady = import('https://unpkg.com/web-tree-sitter@0.25.10/tree-sitter.js')
+          .then(({ Parser, Language }) => Parser.init({
+            locateFile: () => 'https://unpkg.com/web-tree-sitter@0.25.10/tree-sitter.wasm',
+          }).then(() => {
+            window.TreeSitterParser = Parser;
+            window.TreeSitterLanguage = Language;
+          }));
+        return window.treeSitterReady;
+      };
     </script>
     <script defer src="main.dart.js"></script>
 </head>

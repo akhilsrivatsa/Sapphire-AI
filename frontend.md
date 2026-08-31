@@ -1,8 +1,8 @@
 # SapphireAI frontend
 
-SapphireAI is the product name. `diffstate` remains the repository, Dart
-package, local-storage namespace, and current Vercel project slug so existing
-links and persisted sessions continue to work.
+SapphireAI is the product name. `diffstate` remains the Dart package and
+local-storage namespace so existing persisted sessions continue to work. The
+production alias is `sapphire-ai-review.vercel.app`.
 
 This document is the working contract for the browser application in `app/`.
 It records what the frontend owns, the product and engineering standards it
@@ -95,6 +95,32 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
 - Do not fabricate customer logos, usage metrics, testimonials, risk scores, or
   review outcomes. Illustrative product previews must be clearly self-contained;
   authenticated queues and review routes always use live data.
+
+## Navigation and performance standards
+
+- Same-origin application links use the History API router in
+  `app/lib/app_router.dart`. Do not assign `window.location.href` for queue,
+  profile, onboarding, scope, or review navigation. OAuth redirects and truly
+  external destinations remain native browser navigations.
+- Keep the current application shell visible while uncached route data loads.
+  Use layout-matched skeletons with stable dimensions; never replace an app
+  route with a blank canvas and centered spinner.
+- Session initialization runs once per browser runtime. Page classes must not
+  independently restore Supabase Auth.
+- Profile and entitlement reads are cached for five minutes, GitHub workspace
+  data for one minute, and public GitHub queue/file reads for two minutes.
+  Mutations must update or invalidate the relevant cache immediately.
+- Deduplicate concurrent requests for the same resource. Independent profile
+  and entitlement reads should start together rather than form a serial fetch
+  chain.
+- Heavy review-only dependencies must be loaded on demand. In particular,
+  web-tree-sitter and its WASM runtime must not be downloaded on landing,
+  onboarding, dashboard, or profile routes.
+- Cached workspace data may render immediately while freshness is checked.
+  Explicit user refresh actions bypass or invalidate the short-lived cache.
+- Browser QA for navigation must cover internal links plus browser Back and
+  Forward. The `data-route-render-count` attribute on `#output` should increase
+  across those transitions; resetting to `1` indicates a full page reload.
 
 ## Pull request feed contracts
 

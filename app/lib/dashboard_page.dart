@@ -7,6 +7,7 @@ import 'adapters/code_host.dart';
 import 'adapters/github_adapter.dart';
 import 'adapters/github_app_pull_request_feed.dart';
 import 'auth.dart';
+import 'app_router.dart';
 import 'brand.dart';
 import 'github_workspace.dart';
 import 'navigation_routes.dart';
@@ -86,7 +87,17 @@ class DashboardPage {
   /// Handles a returning sign-in redirect if there is one, then either
   /// shows a sign-in prompt or loads and renders the PR list.
   Future<void> load() async {
-    _renderCentered(_loadingCard());
+    _profile = cachedCurrentUserProfile;
+    _entitlement = cachedTrialEntitlement;
+    _workspace = cachedGitHubWorkspace;
+    if (_workspace != null &&
+        _entitlement?.isActiveAt(DateTime.now()) == true &&
+        _selectWorkspacePullRequests()) {
+      _feedSource = _FeedSource.githubApp;
+      _render();
+    } else {
+      _renderLoadingShell();
+    }
 
     if (!previewMode) {
       if (supabase.auth.currentSession == null) {
@@ -94,15 +105,17 @@ class DashboardPage {
         return;
       }
 
+      final profileLoad = syncCurrentUserProfile();
+      final entitlementLoad = loadTrialEntitlement();
       try {
-        _profile = await syncCurrentUserProfile();
+        _profile = await profileLoad;
       } catch (error) {
         _profileWarning = 'Account profile sync is temporarily unavailable.';
         web.console.warn('SapphireAI profile sync failed: $error'.toJS);
       }
 
       try {
-        _entitlement = await loadTrialEntitlement();
+        _entitlement = await entitlementLoad;
         if (!_entitlement!.isActiveAt(DateTime.now())) {
           _renderTrialExpired();
           return;
@@ -185,6 +198,15 @@ class DashboardPage {
     _render();
   }
 
+  void _renderLoadingShell() {
+    _setHtml(outputElement, '''
+<div class="dashboard-shell route-dashboard-loading">
+  <aside class="dashboard-rail"><div class="dashboard-brand">$sapphireMarkHtml$sapphireBrandLockupHtml</div><nav class="dashboard-rail-nav"><span class="dashboard-rail-label">Workspace</span><span class="route-skeleton route-skeleton-nav"></span><span class="route-skeleton route-skeleton-nav route-skeleton-short"></span></nav><div class="route-bootstrap-account"><span class="route-skeleton route-skeleton-avatar"></span><span class="route-skeleton route-skeleton-account"></span></div></aside>
+  <main class="dashboard-main"><header class="dashboard-topbar"><div class="dashboard-breadcrumb"><span>Workspace</span><i></i><strong>Review queue</strong></div><span class="dashboard-source"><i></i>Syncing</span></header><div class="route-bootstrap-content"><span class="route-skeleton route-skeleton-kicker"></span><span class="route-skeleton route-skeleton-title"></span><span class="route-skeleton route-skeleton-copy"></span><div class="route-skeleton-panel"><span class="route-skeleton route-skeleton-row"></span><span class="route-skeleton route-skeleton-row"></span><span class="route-skeleton route-skeleton-row"></span></div></div></main>
+</div>
+''');
+  }
+
   void _renderCentered(String innerHtml) {
     _setHtml(outputElement, '<div class="centered-screen">$innerHtml</div>');
   }
@@ -193,16 +215,6 @@ class DashboardPage {
     _renderCentered(
       '<div class="sign-in-card"><span class="auth-kicker"><i></i>Trial complete</span><h1>Your SapphireAI trial has ended</h1><p>Your GitHub data remains in GitHub. Team access is not enabled for this account.</p><a class="button-link" href="/">Return to workspace</a></div>',
     );
-  }
-
-  /// A branded loading state -- spinner under SapphireAI's mark. Used
-  /// instead of a bare spinner so the page never looks broken/blank while
-  /// pull requests are being fetched.
-  String _loadingCard() {
-    return '<div class="loading-card">'
-        '$sapphireMarkHtml'
-        '<div class="spinner"></div>'
-        '</div>';
   }
 
   void _renderSignInPrompt() {
@@ -832,7 +844,7 @@ class DashboardPage {
           repo: parts[1],
           previewMode: previewMode,
         );
-        web.window.location.href = target.toString();
+        navigateTo(target);
       }).toJS,
     );
   }
@@ -850,12 +862,14 @@ class DashboardPage {
         event.preventDefault();
         final parts = select.value.split('/');
         if (parts.length != 2) return;
-        web.window.location.href = dashboardRoute(
-          current: Uri.base,
-          owner: parts[0],
-          repo: parts[1],
-          previewMode: false,
-        ).toString();
+        navigateTo(
+          dashboardRoute(
+            current: Uri.base,
+            owner: parts[0],
+            repo: parts[1],
+            previewMode: false,
+          ),
+        );
       }).toJS,
     );
   }

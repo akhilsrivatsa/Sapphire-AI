@@ -19,12 +19,26 @@ class GitHubWorkspaceUnavailable implements Exception {
 class GitHubWorkspaceClient {
   const GitHubWorkspaceClient();
 
-  Future<GitHubWorkspace> fetch() async {
+  Future<GitHubWorkspace> fetch({bool forceRefresh = false}) {
     final providerToken = currentGitHubProviderToken();
     if (providerToken == null || providerToken.isEmpty) {
       throw const GitHubReconnectRequired();
     }
+    final userId = supabase.auth.currentUser?.id;
+    if (!forceRefresh && _workspaceCacheIsFresh(userId)) {
+      return Future.value(_cachedWorkspace!);
+    }
+    final pending = _workspaceLoad;
+    if (pending != null && userId == _cachedWorkspaceUserId) return pending;
+    _cachedWorkspaceUserId = userId;
+    final load = _fetchWorkspace(providerToken);
+    _workspaceLoad = load;
+    return load.whenComplete(() {
+      if (identical(_workspaceLoad, load)) _workspaceLoad = null;
+    });
+  }
 
+  Future<GitHubWorkspace> _fetchWorkspace(String providerToken) async {
     try {
       final response = await supabase.functions
           .invoke(
@@ -32,7 +46,10 @@ class GitHubWorkspaceClient {
             headers: {'x-github-token': providerToken},
           )
           .timeout(const Duration(seconds: 20));
-      return parseGitHubWorkspace(response.data);
+      final workspace = parseGitHubWorkspace(response.data);
+      _cachedWorkspace = workspace;
+      _workspaceCachedAt = DateTime.now();
+      return workspace;
     } on FunctionException catch (error) {
       if (error.status == 401) throw const GitHubReconnectRequired();
       throw const GitHubWorkspaceUnavailable();
@@ -42,4 +59,29 @@ class GitHubWorkspaceClient {
       throw const GitHubWorkspaceUnavailable();
     }
   }
+}
+
+const _workspaceCacheLifetime = Duration(minutes: 1);
+GitHubWorkspace? _cachedWorkspace;
+String? _cachedWorkspaceUserId;
+DateTime? _workspaceCachedAt;
+Future<GitHubWorkspace>? _workspaceLoad;
+
+GitHubWorkspace? get cachedGitHubWorkspace {
+  final userId = supabase.auth.currentUser?.id;
+  if (userId == null || userId != _cachedWorkspaceUserId) return null;
+  return _cachedWorkspace;
+}
+
+void invalidateGitHubWorkspaceCache() {
+  _workspaceCachedAt = null;
+}
+
+bool _workspaceCacheIsFresh(String? userId) {
+  final cachedAt = _workspaceCachedAt;
+  return userId != null &&
+      _cachedWorkspace != null &&
+      userId == _cachedWorkspaceUserId &&
+      cachedAt != null &&
+      DateTime.now().difference(cachedAt) < _workspaceCacheLifetime;
 }

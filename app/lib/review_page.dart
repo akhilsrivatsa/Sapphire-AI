@@ -102,7 +102,7 @@ class ReviewPage {
   /// shows a sign-in prompt or loads the PR, builds the section list, and
   /// renders the page.
   Future<void> load() async {
-    _renderLoading('Preparing review');
+    renderLoadingShell('Preparing review');
 
     if (persistReviewState) {
       if (supabase.auth.currentSession == null) {
@@ -110,15 +110,17 @@ class ReviewPage {
         return;
       }
 
+      final profileLoad = syncCurrentUserProfile();
+      final entitlementLoad = loadTrialEntitlement();
       try {
-        _profile = await syncCurrentUserProfile();
+        _profile = await profileLoad;
       } catch (error) {
         _accountError = 'Account profile sync is temporarily unavailable.';
         web.console.warn('SapphireAI profile sync failed: $error'.toJS);
       }
 
       try {
-        _entitlement = await loadTrialEntitlement();
+        _entitlement = await entitlementLoad;
         if (!_entitlement!.isActiveAt(DateTime.now())) {
           _renderTrialExpired();
           return;
@@ -132,7 +134,7 @@ class ReviewPage {
       }
     }
 
-    _renderLoading('Loading changed files');
+    renderLoadingShell('Loading changed files');
 
     List<ChangedFile> files;
     try {
@@ -320,7 +322,7 @@ class ReviewPage {
 
   /// Keeps the final review layout stable while authentication and PR data
   /// load, avoiding a full-screen spinner flash before the sidebar appears.
-  void _renderLoading(String status) {
+  void renderLoadingShell(String status) {
     final previewBadge = persistReviewState
         ? ''
         : '<span class="preview-mode-badge">Preview</span>';

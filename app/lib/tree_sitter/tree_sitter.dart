@@ -29,7 +29,7 @@ class TreeSitterLanguage {
   /// PR) only fetches and compiles the WASM once.
   static Future<TreeSitterLanguage> load(String wasmUrl) {
     return _cache.putIfAbsent(wasmUrl, () async {
-      await treeSitterReadyPromise.toDart;
+      await loadTreeSitter().toDart;
       final jsLanguage = await JSLanguage.load(wasmUrl).toDart as JSLanguage;
       return TreeSitterLanguage._(jsLanguage);
     });
