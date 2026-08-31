@@ -20,9 +20,10 @@ being mistaken for an unavailable account.
 - Provider and installation tokens remain server-side and are never persisted.
 
 A private repository shared by an outside personal or organization account is
-not discoverable in the current OAuth workspace flow, even when that owner has
-installed the App. A future GitHub App user-access-token flow can discover that
-intersection without granting the OAuth App broad private-repository access.
+included only when its owner has installed the App and GitHub's collaborator
+permission endpoint confirms the viewer can read that repository. A future
+GitHub App user-access-token flow should replace the cross-installation scan as
+the customer count grows.
 
 ## User experience
 

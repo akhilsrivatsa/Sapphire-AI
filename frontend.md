@@ -295,12 +295,14 @@ User-facing changes also require browser QA against a real PR plus desktop and
   state, offer App installation as an upgrade for private access rather than
   blocking the public queue.
 - `accessKind` is `personal`, `organization`, or `shared`. A `shared` account is
-  an outside owner discovered through a public collaborator repository. Do not
-  show the viewer an installation action for that account; tell them the owner
-  controls private access.
-- A private repository owned by an outside user or organization is not
-  discoverable by the current workspace endpoint. Do not work around this by
-  adding the broad OAuth `repo` scope.
+  an outside owner discovered through a public collaborator repository or a
+  GitHub App installation where GitHub confirms repository-level collaborator
+  access. Do not show the viewer an installation action for that account; the
+  owner controls installation scope.
+- Private outside-owner repositories are returned only when the owner has
+  installed the App on that repository and GitHub confirms the viewer can read
+  it. Do not work around a missing owner installation by adding the broad OAuth
+  `repo` scope.
 - The OAuth callback returns to the exact dashboard or PR route the user
   started from, including the root onboarding route. Auth callback parameters
   are exchanged once and removed before route selection.

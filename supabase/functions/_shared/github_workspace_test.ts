@@ -1,5 +1,6 @@
 import {
   githubRepositoryKey,
+  repositoryPermissionAllowsRead,
   selectUninstalledPublicRepositories,
 } from './github_workspace.ts';
 
@@ -22,5 +23,18 @@ Deno.test('keeps public collaborator repositories and removes private or install
     throw new Error(
       `Unexpected repository selection: ${JSON.stringify(selected)}`,
     );
+  }
+});
+
+Deno.test('accepts readable collaborator roles and rejects absent access', () => {
+  for (const permission of ['read', 'triage', 'write', 'maintain', 'admin']) {
+    if (!repositoryPermissionAllowsRead(permission)) {
+      throw new Error(`Expected ${permission} to allow repository reads.`);
+    }
+  }
+  for (const permission of [undefined, null, '', 'none']) {
+    if (repositoryPermissionAllowsRead(permission)) {
+      throw new Error(`Expected ${permission} to deny repository reads.`);
+    }
   }
 });
