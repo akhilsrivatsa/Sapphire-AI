@@ -11,21 +11,44 @@ Snapshot of the backend side, kept up to date as it changes. Pairs with `fronten
 
 ## Database schema
 
-Six tables (`supabase/migrations/0001_init.sql`, `0002_fix_upsert_rls.sql`, `0003_ai_contexts.sql`):
+The database schema is managed by the files in `supabase/migrations/`:
 
 - **`pull_requests`** — one row per PR SapphireAI has ever loaded. `owner`, `repo`, `number`, `title`, `url`. Unique on `(owner, repo, number)`.
 - **`sections`** — one row per reviewable chunk of a diff. `pull_request_id` (FK), `file_path`, `stable_id` (hash of file path + normalized chunk text — an edited chunk gets a *new* stable_id, so it's treated as unreviewed rather than silently keeping a stale decision), `start_line`, `end_line`, `is_simple`. Unique on `(pull_request_id, stable_id)`.
 - **`review_states`** — one row per (section, reviewer) decision. `section_id` (FK), `reviewer_id` (FK to `auth.users`), `status` (`lgtm` | `needs_changes` | `deferred`), `updated_at`. Unique on `(section_id, reviewer_id)`.
 - **`ai_contexts`** / **`ai_context_activities`** / **`ai_context_evidence`** — real storage for captured agent context, added 2026-08-29 to replace the git-committed `.diffstate/agent-context.json` sidecar phase 11A/11B used to prove the concept out (see "Phase 11" below for why that file has no access control and shouldn't be the permanent transport). Mirrors the exact shape `app/lib/agent_context.dart` already defines. Matched to a diff section by `(pull_request_id, file_path, start_line)` — the same file-path-plus-optional-start-line scheme the sidecar manifest already uses — rather than `section_id`, since a capture tool may run before anyone has opened that PR in SapphireAI and created any `sections` rows for it. **Created, not yet read or written by any code** — see "Phase 11" below.
+- **`profiles`** — one owner-scoped row per Supabase Auth user. In addition
+  to GitHub display metadata, it stores `plan`, the 14-day trial window, and a
+  selected repository owner/name pair. The selected repository is only a UI
+  preference; repository authorization is always recomputed through GitHub.
 
-**Row-level security**: `pull_requests`, `sections`, and `ai_contexts`/`ai_context_activities`/`ai_context_evidence` are readable/writable (insert + update, not delete) by anyone signed in — they describe PR/diff/agent-context structure, not anyone's private opinion. `review_states` is where privacy actually matters: a reviewer can only ever read or write their *own* rows (`auth.uid() = reviewer_id`) — deliberate (multi-reviewer visibility was decided against for now). Agent context follows the `sections` pattern, not `review_states`', because it describes how the PR was built — a shared, PR-level fact every reviewer should see the same version of — not a personal opinion.
+**Row-level security**: `profiles` is owner-only for select, insert, and update.
+`pull_requests`, `sections`, and `ai_contexts`/`ai_context_activities`/
+`ai_context_evidence` are readable/writable (insert + update, not delete) by
+anyone signed in — they describe PR/diff/agent-context structure, not anyone's
+private opinion. `review_states` is where privacy actually matters: a reviewer
+can only ever read or write their *own* rows (`auth.uid() = reviewer_id`) —
+deliberate (multi-reviewer visibility was decided against for now). Agent
+context follows the `sections` pattern, not `review_states`', because it
+describes how the PR was built — a shared, PR-level fact every reviewer should
+see the same version of — not a personal opinion.
 
 No table stores diff or file content — only metadata (hashes, line numbers, status). Actual code is always fetched live from GitHub, never persisted.
 
 ## Auth
 
 - **Sign-in**: GitHub OAuth via Supabase Auth, requesting `read:org`. This verifies organization membership but grants no repository-content access; the frontend deliberately does not request the broad `repo` OAuth scope.
-- **Session persistence**: `app/lib/auth.dart`'s `restoreSession()` — the plain `package:supabase` client doesn't persist sessions on its own, so this app does it manually via `localStorage`. Any frontend page needs to call this before checking `supabase.auth.currentSession`.
+- **Session persistence**: `app/lib/auth.dart` initializes auth once before
+  routing. The plain `package:supabase` client does not persist sessions on its
+  own, so the app stores the session in `localStorage`. It also retains the
+  GitHub provider token across Supabase access-token refreshes because refreshed
+  session responses may omit it and `github-app-workspace` still needs it to
+  verify the GitHub viewer.
+- **OAuth callback**: every route, including `/`, exchanges the PKCE `code`
+  before choosing the page and then removes one-time auth parameters from the
+  URL. The provider callback remains
+  `https://vtndflbwyjhpxdmuxzlb.supabase.co/auth/v1/callback`; frontend return
+  URLs must be present in the Supabase redirect allowlist.
 - **Redirect allowlist**: Supabase only allows redirecting back to URLs explicitly approved in Authentication → URL Configuration. **Whenever the deployed frontend's URL changes (e.g. moving hosts), that new URL has to be added there, or sign-in breaks.**
 - **Username**: `supabase.auth.currentUser.userMetadata['user_name']` holds the GitHub login once signed in — populated automatically by Supabase, nothing this app fetches separately.
 
@@ -64,7 +87,8 @@ with the App's installations, and only then mints installation tokens.
   member of that organization.
 - The GitHub numeric id returned by `/user` must match the GitHub identity on
   the authenticated Supabase user, preventing provider-token substitution.
-- Provider and installation tokens are never stored, logged, or returned.
+- The backend never persists or logs provider tokens. Installation tokens are
+  never stored, logged, or returned to the browser.
 
 ### `github-app-pr-files`
 Fetches a PR's changed files through the GitHub App's installation token.

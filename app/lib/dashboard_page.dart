@@ -12,6 +12,7 @@ import 'github_workspace.dart';
 import 'navigation_routes.dart';
 import 'reviewer_identity.dart';
 import 'supabase_client.dart';
+import 'trial_entitlement.dart';
 import 'user_profile.dart';
 import 'workspace_scope.dart';
 
@@ -61,6 +62,7 @@ class DashboardPage {
   String? _username;
   String? _profileWarning;
   String? _workspaceWarning;
+  TrialEntitlement? _entitlement;
   bool _workspaceReconnectRequired = false;
   _PrFilter _filter = _PrFilter.all;
   _FeedSource _feedSource = _FeedSource.publicGitHub;
@@ -85,16 +87,6 @@ class DashboardPage {
     _renderCentered(_loadingCard());
 
     if (!previewMode) {
-      try {
-        await restoreSession();
-        await handleAuthRedirect();
-      } catch (e) {
-        _renderCentered(
-          '<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>',
-        );
-        return;
-      }
-
       if (supabase.auth.currentSession == null) {
         _renderSignInPrompt();
         return;
@@ -105,6 +97,20 @@ class DashboardPage {
       } catch (error) {
         _profileWarning = 'Account profile sync is temporarily unavailable.';
         web.console.warn('SapphireAI profile sync failed: $error'.toJS);
+      }
+
+      try {
+        _entitlement = await loadTrialEntitlement();
+        if (!_entitlement!.isActiveAt(DateTime.now())) {
+          _renderTrialExpired();
+          return;
+        }
+      } catch (error) {
+        web.console.error('SapphireAI trial check failed: $error'.toJS);
+        _renderCentered(
+          '<div class="sign-in-card"><h1>Trial status unavailable</h1><p>SapphireAI could not verify this workspace right now.</p><a class="button-link" href="/">Return to workspace</a></div>',
+        );
+        return;
       }
 
       final metadata = supabase.auth.currentUser?.userMetadata;
@@ -179,6 +185,12 @@ class DashboardPage {
 
   void _renderCentered(String innerHtml) {
     _setHtml(outputElement, '<div class="centered-screen">$innerHtml</div>');
+  }
+
+  void _renderTrialExpired() {
+    _renderCentered(
+      '<div class="sign-in-card"><span class="auth-kicker"><i></i>Trial complete</span><h1>Your SapphireAI trial has ended</h1><p>Your GitHub data remains in GitHub. Team access is not enabled for this account.</p><a class="button-link" href="/">Return to workspace</a></div>',
+    );
   }
 
   /// A branded loading state -- spinner under SapphireAI's mark. Used
@@ -628,11 +640,23 @@ class DashboardPage {
     } else {
       buffer.writeln('<span>Reviewer</span>');
       buffer.writeln('<strong>${_escapeHtml(identity.displayName)}</strong>');
+      if (_entitlement != null) {
+        buffer.writeln(
+          '<small class="trial-access-label">${_escapeHtml(_trialAccessLabel)}</small>',
+        );
+      }
       buffer.writeln(
         '<button id="dashboard-sign-out" aria-label="Sign out ${_escapeHtml(identity.displayName)}">Sign out</button>',
       );
     }
     buffer.writeln('</div></aside>');
+  }
+
+  String get _trialAccessLabel {
+    final entitlement = _entitlement;
+    if (entitlement == null) return '';
+    if (entitlement.isPaid) return 'Team plan';
+    return '${entitlement.daysRemainingAt(DateTime.now())} days left in trial';
   }
 
   void _writeDashboardTopbar(StringBuffer buffer, {bool feedPending = false}) {

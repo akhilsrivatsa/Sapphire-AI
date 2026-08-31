@@ -11,8 +11,11 @@ a frontend/backend boundary changes.
 
 ## Current product surface
 
-- The root route is an authenticated pull request workspace with repository,
-  GitHub account/organization, and all-accessible scopes.
+- The root route is a public product landing page when signed out and a live
+  GitHub repository onboarding workspace when signed in.
+- The landing CTA starts GitHub OAuth. A successful callback provisions the
+  Supabase profile, loads only authorized GitHub App installations, and lets
+  the reviewer choose the first repository queue to open.
 - `?owner=OWNER&repo=REPO` selects one repository and remains the public-data
   fallback when that repository is not installed for the signed-in user.
 - `?scope=owner&workspace_owner=OWNER` aggregates installed repositories for
@@ -25,6 +28,9 @@ a frontend/backend boundary changes.
   requested PR with fixture data.
 - Review state is stored per reviewer through Supabase on authenticated routes.
 - Agent context is supplied by `.diffstate/agent-context.json` at the PR head.
+- Trial status and the last selected repository are stored per user in
+  `public.profiles`. Onboarding, dashboards, and real review routes enforce the
+  same entitlement; demo and explicit local preview routes remain independent.
 
 Repository and pull request options come from live GitHub App installations.
 Accounts without an installation remain visible with a `Connect` action; no
@@ -39,6 +45,8 @@ The frontend owns:
 - Public GitHub API adapters and clients for named backend contracts.
 - Parsing and validating backend responses before they reach the UI.
 - Reviewer identity presentation and local Supabase session restoration.
+- Public acquisition, GitHub OAuth entry, repository onboarding, and trial
+  presentation.
 - The agent-context display model, including provenance, evidence, activity,
   reasoning summaries, and disagreement signals.
 - Frontend unit tests, browser QA, accessibility, and the release web build.
@@ -151,8 +159,9 @@ function so a shared review link does not depend on the aggregate queue.
 `GitHubWorkspaceClient` calls `github-app-workspace` with the current GitHub
 OAuth provider token in `x-github-token`. The function uses that token only to
 verify the GitHub viewer and organization membership. Repository contents come
-through short-lived GitHub App installation tokens and neither token may be
-stored, logged, or returned.
+through short-lived GitHub App installation tokens. The provider token is
+retained only in the reviewer's local browser session; the backend must not
+persist or log it. Installation tokens must never leave the backend.
 
 The response shape is:
 
@@ -272,12 +281,20 @@ User-facing changes also require browser QA against a real PR plus desktop and
   membership. It deliberately does not request `repo`; repository contents are
   read only through explicitly installed GitHub App installations.
 - The OAuth callback returns to the exact dashboard or PR route the user
-  started from. Auth callback parameters are removed after exchange.
+  started from, including the root onboarding route. Auth callback parameters
+  are exchanged once and removed before route selection.
+- Supabase access-token refreshes may omit GitHub's provider token. The client
+  retains that token separately from the refreshed session so authenticated
+  workspace sync does not degrade into an unexpected reconnect loop.
 - Supabase Auth owns credentials, provider identities, and sessions.
-- `public.profiles` is the app-facing user record. It stores only the user id,
-  GitHub login, display name, avatar URL, and timestamps.
+- `public.profiles` is the app-facing user record. It stores the user id,
+  GitHub login, display name, avatar URL, timestamps, `plan`, trial start/end,
+  and the selected repository owner/name pair.
 - Profile RLS is owner-only: `auth.uid() = profiles.id` for select, insert, and
   update. Never authorize repository access from editable user metadata.
+- Repository selection is a preference, not authorization. Every workspace
+  load must re-derive available repositories from the signed-in GitHub viewer
+  and current GitHub App installations.
 - Profiles and review-state rows are user-specific. Akhil and Bharath can open
   the same PR while retaining independent profile and review-state records.
 - Profile synchronization is best effort and must not prevent a user from

@@ -19,6 +19,7 @@ import 'persistence.dart';
 import 'reviewer_identity.dart';
 import 'supabase_client.dart';
 import 'tree_sitter/pr_analysis.dart';
+import 'trial_entitlement.dart';
 import 'user_profile.dart';
 
 /// Sets an element's HTML content. A plain Dart String can't be assigned to
@@ -71,6 +72,7 @@ class ReviewPage {
 
   String? _openAgentContextSectionId;
   String? _accountError;
+  TrialEntitlement? _entitlement;
   int _activeFileIndex = 0;
 
   ReviewPage({
@@ -101,16 +103,6 @@ class ReviewPage {
     _renderLoading('Preparing review');
 
     if (persistReviewState) {
-      try {
-        await restoreSession();
-        await handleAuthRedirect();
-      } catch (e) {
-        _renderCentered(
-          '<p class="error">Sign-in failed: ${_escapeHtml(e.toString())}</p>',
-        );
-        return;
-      }
-
       if (supabase.auth.currentSession == null) {
         _renderSignInPrompt();
         return;
@@ -121,6 +113,20 @@ class ReviewPage {
       } catch (error) {
         _accountError = 'Account profile sync is temporarily unavailable.';
         web.console.warn('SapphireAI profile sync failed: $error'.toJS);
+      }
+
+      try {
+        _entitlement = await loadTrialEntitlement();
+        if (!_entitlement!.isActiveAt(DateTime.now())) {
+          _renderTrialExpired();
+          return;
+        }
+      } catch (error) {
+        web.console.error('SapphireAI trial check failed: $error'.toJS);
+        _renderCentered(
+          '<div class="sign-in-card"><h1>Trial status unavailable</h1><p>SapphireAI could not verify this review right now.</p><a class="button-link" href="/">Return to workspace</a></div>',
+        );
+        return;
       }
     }
 
@@ -408,6 +414,12 @@ class ReviewPage {
     );
   }
 
+  void _renderTrialExpired() {
+    _renderCentered(
+      '<div class="sign-in-card"><span class="auth-kicker"><i></i>Trial complete</span><h1>Your SapphireAI trial has ended</h1><p>Your GitHub data remains in GitHub. Team access is not enabled for this account.</p><a class="button-link" href="/">Return to workspace</a></div>',
+    );
+  }
+
   Future<void> _startGitHubSignIn(web.HTMLButtonElement button) async {
     button.disabled = true;
     button.textContent = 'Connecting to GitHub...';
@@ -641,12 +653,21 @@ class ReviewPage {
         '<div class="reviewer-copy">'
         '<span>Reviewer</span>'
         '<strong>${_escapeHtml(identity.displayName)}</strong>'
-        '<small>${_escapeHtml(identity.supportingText)}</small>'
+        '<small>${_escapeHtml(_reviewerSupportingText(identity))}</small>'
         '</div>'
         '<button class="sign-out-btn" aria-label="Sign out ${_escapeHtml(identity.displayName)}">Sign out</button>'
         '</div>'
         '$error'
         '</div>';
+  }
+
+  String _reviewerSupportingText(ReviewerIdentity identity) {
+    final entitlement = _entitlement;
+    if (entitlement == null) return identity.supportingText;
+    final access = entitlement.isPaid
+        ? 'Team plan'
+        : '${entitlement.daysRemainingAt(DateTime.now())} days left';
+    return '${identity.supportingText} - $access';
   }
 
   /// Renders the queue heading and filters used to focus agent-backed work.
