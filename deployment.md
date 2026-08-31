@@ -5,7 +5,7 @@ production application.
 
 | Lane | Vercel project | Trigger | Result |
 | --- | --- | --- | --- |
-| Production | `diffstate` | Every push to `master`, including every merged PR | Fresh production deployment and `diffstate.vercel.app` update |
+| Production | `sapphire-ai` | Every push to `master`, including every merged PR | Fresh production deployment and `sapphire-ai-review.vercel.app` update |
 | Preview | `sapphire-ai-preview` | PR open/update/reopen, or manual workflow dispatch | Isolated deployment URL posted on the PR |
 
 The Supabase Edge Functions are deployed separately. A Vercel deployment does
@@ -58,7 +58,7 @@ From the repository root:
 ```
 
 The command builds the current checkout and returns a unique URL in the
-dedicated preview project. It never changes `diffstate.vercel.app`.
+dedicated preview project. It never changes `sapphire-ai-review.vercel.app`.
 
 Maintainers can reproduce a production deployment with:
 
@@ -86,10 +86,14 @@ GitHub sign-in through Supabase must be allowed to return to both production
 and preview hosts. Supabase project `vtndflbwyjhpxdmuxzlb` should include:
 
 ```text
-https://diffstate.vercel.app/**
+https://sapphire-ai-review.vercel.app/**
 https://sapphire-ai-preview.vercel.app/**
 https://sapphire-ai-preview-*-bharath-raghunaths-projects.vercel.app/**
 ```
+
+Set `https://sapphire-ai-review.vercel.app` as the Supabase Site URL. The old
+`https://diffstate.vercel.app` host is retained only as a permanent redirect
+for existing links; do not use it as a new callback or public application URL.
 
 If the Vercel project or team slug changes, update the Supabase Authentication
 URL allowlist before relying on the new deployment URLs.

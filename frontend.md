@@ -330,8 +330,8 @@ User-facing changes also require browser QA against a real PR plus desktop and
 Vercel is the current host. Production and preview deployments use separate
 Vercel projects so unmerged work cannot replace the live application.
 
-- Production project: `bharath-raghunaths-projects/diffstate`
-- Production URL: `https://diffstate.vercel.app`
+- Production project: `bharath-raghunaths-projects/sapphire-ai`
+- Production URL: `https://sapphire-ai-review.vercel.app`
 - Preview project: `bharath-raghunaths-projects/sapphire-ai-preview`
 - Every push to `master` runs verification and deploys production.
 - Every same-repository pull request gets an isolated preview deployment and a
@@ -347,8 +347,10 @@ To create a preview of the current checkout without affecting production:
 ./scripts/deploy-vercel-preview.sh
 ```
 
-Supabase Auth URL Configuration must use `https://diffstate.vercel.app` as the
-Site URL and allow both production and preview deployment hosts. Local
+Supabase Auth URL Configuration must use
+`https://sapphire-ai-review.vercel.app` as the Site URL and allow both
+production and preview deployment hosts. `https://diffstate.vercel.app` is a
+permanent compatibility redirect, not the canonical application URL. Local
 development should also allow `http://127.0.0.1:*/**` and
 `http://localhost:*/**`. The GitHub OAuth provider must use the dedicated OAuth
 App named `SapphireAI`; its callback is
