@@ -157,6 +157,41 @@ Still open:
 - The capture tool's write path isn't atomic (delete-then-insert across two HTTP calls) — fine for one person running it locally, not safe for concurrent runs (e.g. from CI) without more work.
 - Real access control was verified structurally (RLS is on, policies match the `sections` pattern) but not yet exercised end-to-end as an actual signed-in reviewer in a browser — worth doing before trusting it fully.
 
+## Planned — next backend phases (not started, this is the roadmap)
+
+**Goal**: cut the time it takes to review a PR from around 30 minutes to around 10. Everything below is in service of that number.
+
+**LLM provider decision (2026-08-31)**: Google Gemini, not Anthropic/Claude. Anthropic has no ongoing free tier; Gemini does. `explain-pr` was originally built against the Anthropic SDK and needs rewriting against `@google/genai` (Deno, `npm:@google/genai` specifier) before any of this can actually run. Needs a `GEMINI_API_KEY` Supabase secret — not yet provided.
+
+**LLM-first philosophy for the MVP (2026-08-31)**: use the LLM for structural classification too (variables/functions/branches/loops, call graph, line numbers), not just narrative/judgment — reversing the earlier hybrid plan below. Reasoning: the existing tree-sitter classifier only covers 5 languages (Dart, JS/JSX, TS/TSX, Python — see `language_registry.dart`), so it has 0% coverage on everything else a real GitHub PR could be written in; an LLM has 100% language coverage with an accepted ~90% accuracy, which given PRs are small is a fine trade for now. The trick that makes line numbers reliable from an LLM: feed it source with line numbers already attached (same reason `Read`-style tools and Cursor return correct line numbers — the number is given, not computed), never ask it to count from scratch. Deterministic tree-sitter classification stays as-is for the features already built and live on it (code-kind filter, "may relate to" links) — it isn't being ripped out, just not the direction for new work. Can swap specific pieces back to deterministic later once real usage shows where the 10% error rate actually hurts. Exception: **write-actions get a tighter bar** — Phase C's AI-auto-fix-and-merge should have a human confirmation step even under this looser accuracy philosophy, since a bad auto-merge costs more than a mislabeled variable in a read-only view.
+
+**No unsolicited output (2026-08-31)**: explanations, state-change narration, risk flags, and diagrams are all triggered on demand — the user hovers or selects a specific block and asks for it. None of this runs automatically the moment a PR opens and dumps a narrative the reviewer didn't ask for. **Structural classification is the one exception** that has to run ahead of time, PR- or file-wide, because the code-kind filter needs every span's category before the user can filter by it — that part stays eager, everything else stays lazy and scoped to just the block asked about.
+
+### Phase A — really understanding the code (highest priority)
+
+- **Structural classification** (variables, functions, if/else, switch, loops) and **call graph / who-calls-whom / entry point**: the one eager call — runs per file/PR on load, fed line-numbered source, returning classified spans plus call edges. `explain-pr` (`supabase/functions/explain-pr/`) already has the entry-point + ordered-flows shape for the call-graph/entry-point half; needs the classification fields added and a full rewrite onto Gemini.
+- **Explain just this block, on demand**: the primary interaction — the user hovers/selects a specific line or block and asks for a plain-English explanation of just that, not the whole PR. No AI fluff, no unsolicited narrative. This replaces "explain the whole PR" as the main product surface; the old whole-PR flow can stay as a secondary/optional view, not the default.
+- **How a variable's state changes**: still the hard one even LLM-first — same on-demand model, scoped to whatever block the user is asking about, one function or one diff hunk at a time, never the whole repo.
+- **Flagging complicated/risky code paths**: on-demand judgment call on the selected block (why it's risky, in plain English), not a background scan that flags things unprompted.
+- **Diagrams (DAGs) for a highlighted section**: also on demand, triggered by a selection — Gemini-generated diagram structure for just that block's relationships, not a whole-PR diagram rendered upfront.
+- **Agent prompts/reasoning per diff section**: already done — this is Phase 11 (`ai_contexts` / `ai_context_activities` / `ai_context_evidence`, see above). Nothing new needed here beyond UI polish.
+
+### Phase B — comments and private notes
+
+- Reviewer comments synced back to the real GitHub PR — needs a new Edge Function (no comment-writing capability exists yet; the GitHub App's `Pull requests: Read & write` permission already covers it).
+- Private per-reviewer notes on a block, not pushed to GitHub, so a reviewer can pick a PR back up later — **needs a decision**: fully ephemeral (gone when the tab closes, no backend at all) or persisted-but-private-to-that-reviewer (a new Supabase table, RLS matching `review_states`, so it survives closing the tab). Not yet decided.
+
+### Phase C — nits shouldn't block a merge
+
+- Gemini classifies a comment/diff hunk as a nit vs. something substantive (structured output again).
+- For nits: either the AI fixes it directly, or the reviewer fixes-and-merges without the PR sitting in the queue waiting on a resolved-comment cycle. Auto-merge specifically should keep a human confirmation step (see the accuracy-philosophy note above).
+- Directly needs `github-app-merge-pr` (already built and deployed, just sitting on the unmerged `feat/merge-from-diffstate` branch — good time to finish and merge that).
+
+### Phase D — auto-split a big PR into an ordered story
+
+- Group related diff hunks/files internally (using the same call-graph data from Phase A to cluster what's actually connected) and present them to the reviewer one related group at a time, head to tail, instead of one big flat diff.
+- Most exploratory of the four phases — the clustering logic itself can stay deterministic graph-work even though the graph's input data now comes from Gemini instead of tree-sitter; Gemini only needed for naming/summarizing each group. Correctly sequenced last.
+
 ## Not done yet
 
 - **Multi-tenant capture**: `capture/` currently writes using the Supabase *service role key* (bypasses RLS entirely) and reads local session files from whoever's machine runs it — fine for one person, not something to hand out if other users are ever meant to run their own captures. Making this safe for multiple people needs real per-user auth in the capture tool (not a shared secret) before it's extended beyond one person's own sessions.
