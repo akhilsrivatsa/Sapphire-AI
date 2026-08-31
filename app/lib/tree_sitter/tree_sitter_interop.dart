@@ -6,8 +6,8 @@
 // directly (see [tree_sitter.dart] for the plain-Dart wrapper).
 import 'dart:js_interop';
 
-@JS('treeSitterReady')
-external JSPromise get treeSitterReadyPromise;
+@JS('loadTreeSitter')
+external JSPromise loadTreeSitter();
 
 @JS('TreeSitterParser')
 extension type JSParser._(JSObject _) implements JSObject {

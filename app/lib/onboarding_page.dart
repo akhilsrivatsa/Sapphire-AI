@@ -4,6 +4,7 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 
 import 'auth.dart';
+import 'app_router.dart';
 import 'brand.dart';
 import 'github_workspace.dart';
 import 'navigation_routes.dart';
@@ -28,22 +29,26 @@ class OnboardingPage {
   }) : workspaceClient = workspaceClient ?? const GitHubWorkspaceClient();
 
   Future<void> load() async {
-    _renderLoading('Syncing your GitHub workspace');
+    _profile = cachedCurrentUserProfile;
+    _entitlement = cachedTrialEntitlement;
+    _workspace = cachedGitHubWorkspace;
+    if (_workspace != null && _entitlement != null) {
+      _prepareSelection();
+      _render();
+    } else {
+      _renderLoading('Syncing your GitHub workspace');
+    }
     try {
-      _profile = await syncCurrentUserProfile();
-      _entitlement = await loadTrialEntitlement();
+      final profileLoad = syncCurrentUserProfile();
+      final entitlementLoad = loadTrialEntitlement();
+      _profile = await profileLoad;
+      _entitlement = await entitlementLoad;
       if (!_entitlement!.isActiveAt(DateTime.now())) {
         _renderExpired();
         return;
       }
       _workspace = await workspaceClient.fetch();
-      final repositories = _workspace!.repositories;
-      final saved = _entitlement!.selectedRepositorySlug;
-      _selectedRepository = repositories.any((repo) => repo.slug == saved)
-          ? saved
-          : repositories.isEmpty
-          ? null
-          : repositories.first.slug;
+      _prepareSelection();
       _render();
     } on GitHubReconnectRequired {
       _renderReconnect();
@@ -57,6 +62,16 @@ class OnboardingPage {
       web.console.error('SapphireAI onboarding failed: $error'.toJS);
       _renderFailure('We could not prepare your trial workspace.');
     }
+  }
+
+  void _prepareSelection() {
+    final repositories = _workspace!.repositories;
+    final saved = _entitlement!.selectedRepositorySlug;
+    _selectedRepository = repositories.any((repo) => repo.slug == saved)
+        ? saved
+        : repositories.isEmpty
+        ? null
+        : repositories.first.slug;
   }
 
   void _render() {
@@ -201,12 +216,14 @@ class OnboardingPage {
     button.textContent = 'Preparing queue...';
     try {
       await selectTrialRepository(owner: parts[0], name: parts[1]);
-      web.window.location.href = dashboardRoute(
-        current: Uri.base,
-        owner: parts[0],
-        repo: parts[1],
-        previewMode: false,
-      ).toString();
+      navigateTo(
+        dashboardRoute(
+          current: Uri.base,
+          owner: parts[0],
+          repo: parts[1],
+          previewMode: false,
+        ),
+      );
     } catch (error) {
       button.disabled = false;
       button.textContent = 'Open review queue';
@@ -229,18 +246,26 @@ class OnboardingPage {
     ) as web.HTMLButtonElement?;
     refresh?.addEventListener(
       'click',
-      ((web.Event _) => unawaited(load())).toJS,
+      ((web.Event _) {
+        invalidateGitHubWorkspaceCache();
+        unawaited(load());
+      }).toJS,
     );
   }
 
   Future<void> _signOut() async {
     await signOutOfSapphireAI();
-    web.window.location.href = '/';
+    navigateTo(Uri.base.resolve('/'));
   }
 
   void _renderLoading(String label) {
     outputElement.innerHTML =
-        '<div class="onboarding-state">$sapphireMarkHtml<div class="spinner"></div><p>${_escapeHtml(label)}</p></div>'
+        '''
+<div class="onboarding-shell route-onboarding-loading">
+  <header class="onboarding-header"><span class="landing-brand">$sapphireMarkHtml<span>$productName</span></span><span class="route-skeleton route-skeleton-account"></span></header>
+  <main class="onboarding-main"><aside class="onboarding-progress"><span>WORKSPACE SETUP</span><span class="route-skeleton route-skeleton-row"></span><span class="route-skeleton route-skeleton-row"></span><span class="route-skeleton route-skeleton-row route-skeleton-short"></span></aside><section class="onboarding-content" role="status"><span class="onboarding-eyebrow"><i></i>${_escapeHtml(label)}</span><span class="route-skeleton route-skeleton-title"></span><span class="route-skeleton route-skeleton-copy"></span><div class="route-skeleton-panel"><span class="route-skeleton route-skeleton-row"></span><span class="route-skeleton route-skeleton-row"></span><span class="route-skeleton route-skeleton-row"></span></div></section></main>
+</div>
+'''
             .toJS;
   }
 

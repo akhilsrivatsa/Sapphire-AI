@@ -4,6 +4,7 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 
 import 'auth.dart';
+import 'app_router.dart';
 import 'brand.dart';
 import 'navigation_routes.dart';
 import 'supabase_client.dart';
@@ -20,16 +21,26 @@ class ProfilePage {
 
   Future<void> load() async {
     if (supabase.auth.currentUser == null) {
-      web.window.location.href = '/';
+      navigateTo(Uri.base.resolve('/'));
       return;
     }
-    _renderLoading();
+    _profile = cachedCurrentUserProfile;
+    if (_profile == null) {
+      _renderLoading();
+    } else {
+      _render();
+    }
     try {
       _profile = await syncCurrentUserProfile();
       _render();
     } catch (error) {
       web.console.error('SapphireAI profile load failed: $error'.toJS);
-      _renderFailure();
+      if (_profile == null) {
+        _renderFailure();
+      } else {
+        _error = 'Profile refresh is temporarily unavailable.';
+        _render();
+      }
     }
   }
 
@@ -184,7 +195,7 @@ class ProfilePage {
   Future<void> _signOut() async {
     try {
       await signOutOfSapphireAI();
-      web.window.location.href = '/';
+      navigateTo(Uri.base.resolve('/'));
     } catch (error) {
       web.console.error('SapphireAI sign out failed: $error'.toJS);
       _error = 'Could not sign out. Please try again.';
@@ -194,7 +205,12 @@ class ProfilePage {
 
   void _renderLoading() {
     outputElement.innerHTML =
-        '<div class="onboarding-state">$sapphireMarkHtml<div class="spinner"></div><p>Loading your SapphireAI profile</p></div>'
+        '''
+<div class="dashboard-shell profile-shell route-profile-loading">
+  <aside class="dashboard-rail"><div class="dashboard-brand">$sapphireMarkHtml$sapphireBrandLockupHtml</div><nav class="dashboard-rail-nav"><span class="dashboard-rail-label">Workspace</span><span class="route-skeleton route-skeleton-nav"></span><span class="route-skeleton route-skeleton-nav route-skeleton-short"></span></nav><div class="route-bootstrap-account"><span class="route-skeleton route-skeleton-avatar"></span><span class="route-skeleton route-skeleton-account"></span></div></aside>
+  <main class="dashboard-main"><header class="dashboard-topbar"><div class="dashboard-breadcrumb"><span>Workspace</span><i></i><strong>Profile</strong></div><span class="dashboard-source"><i></i>Account</span></header><div class="route-bootstrap-content"><span class="route-skeleton route-skeleton-kicker"></span><span class="route-skeleton route-skeleton-title"></span><span class="route-skeleton route-skeleton-copy"></span><div class="route-skeleton-panel"><span class="route-skeleton route-skeleton-row"></span><span class="route-skeleton route-skeleton-row"></span><span class="route-skeleton route-skeleton-row"></span></div></div></main>
+</div>
+'''
             .toJS;
   }
 
