@@ -9,7 +9,8 @@ production application.
 | Preview | `sapphire-ai-preview` | PR open/update/reopen, or manual workflow dispatch | Isolated deployment URL posted on the PR |
 
 The Supabase Edge Functions are deployed separately. A Vercel deployment does
-not deploy files under `supabase/functions/`.
+not deploy files under `supabase/functions/`. Any frontend/backend contract PR
+must deploy its Edge Function before promoting the frontend that calls it.
 
 ## Automation
 
@@ -30,10 +31,14 @@ Both workflows use concurrency controls:
 
 ## Required GitHub secret
 
-The repository must define one Actions secret:
+The repository must define these Actions secrets:
 
 - `VERCEL_TOKEN`: a Vercel access token scoped to
   `bharath-raghunaths-projects`, with access to both Vercel projects.
+- `SUPABASE_ACCESS_TOKEN`: a Supabase personal access token with access to
+  project `vtndflbwyjhpxdmuxzlb`. When present, the production workflow deploys
+  `github-pr-control` before the Vercel frontend. Preview workflows validate
+  Edge Function code but never deploy unmerged backend changes.
 
 The Vercel organization and project IDs are identifiers, not credentials. They
 are kept as defaults in the wrapper scripts and can be overridden with
@@ -67,6 +72,36 @@ Maintainers can reproduce a production deployment with:
 ```
 
 Do not use the production script to test unmerged work.
+
+## Supabase Edge Functions
+
+Use the repository's linked project or pass the project ref explicitly. Always
+discover the current CLI flags with `npx supabase functions deploy --help`
+before deploying.
+
+```sh
+npx supabase functions deploy github-pr-control \
+  --project-ref vtndflbwyjhpxdmuxzlb
+```
+
+The function requires the existing `GITHUB_APP_ID` and
+`GITHUB_APP_PRIVATE_KEY` project secrets. It also requires callers to send a
+Supabase access token and the current GitHub provider token; neither token is a
+deployment secret and neither is stored by the function.
+
+After deployment, verify the public boundary without credentials:
+
+```sh
+curl -i -X POST \
+  https://vtndflbwyjhpxdmuxzlb.supabase.co/functions/v1/github-pr-control \
+  -H 'Content-Type: application/json' \
+  -d '{"action":"status","owner":"akhilsrivatsa","repo":"Sapphire-AI","number":1}'
+```
+
+The expected result is `401`; a `404` means the function was not deployed. A
+signed-in browser verification must then confirm a real status snapshot. Users
+who signed in before the `repo` scope was introduced need to reconnect GitHub
+once before write actions are enabled.
 
 ## How deployment works
 

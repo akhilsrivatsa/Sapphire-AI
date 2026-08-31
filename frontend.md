@@ -22,6 +22,9 @@ a frontend/backend boundary changes.
   one verified GitHub user or organization. `?scope=all` aggregates every
   installation the signed-in user is authorized to enumerate.
 - `?owner=OWNER&repo=REPO&pr=NUMBER` opens one real pull request for review.
+- A real PR route loads its live GitHub checks, review decision, branch state,
+  merge rules, and open stack in the merge center. The reviewer can approve,
+  request changes, update a behind branch, or merge without leaving SapphireAI.
 - `?demo=agent-context` is the only fixture route. Demo content must never be
   used as a fallback for the dashboard or a real PR route.
 - `?preview=1` skips persistence for local review QA; it does not replace the
@@ -121,7 +124,8 @@ loader when a less disruptive state is possible.
 - Session initialization runs once per browser runtime. Page classes must not
   independently restore Supabase Auth.
 - Profile and entitlement reads are cached for five minutes, GitHub workspace
-  data for one minute, and public GitHub queue/file reads for two minutes.
+  data for one minute, public GitHub queue/file reads for two minutes, and one
+  PR's live merge snapshot for 15 seconds.
   Mutations must update or invalidate the relevant cache immediately.
 - Deduplicate concurrent requests for the same resource. Independent profile
   and entitlement reads should start together rather than form a serial fetch
@@ -131,6 +135,9 @@ loader when a less disruptive state is possible.
   runtime this rule originally targeted was removed 2026-08-31, in favor of an
   LLM-first approach to code understanding — see `BACKEND.md`. Keeping the
   rule for whatever heavy dependency comes next.)
+- Best-effort LLM classification starts only after the diff is visible and
+  enriches the current review in place. It must never keep a PR route on its
+  loading shell or reset the reviewer's scroll position when it completes.
 - Cached workspace data may render immediately while freshness is checked.
   Explicit user refresh actions bypass or invalidate the short-lived cache.
 - Browser QA for navigation must cover internal links plus browser Back and
@@ -246,6 +253,31 @@ Backend requirements:
 Individual private PR pages use the separately deployed `github-app-pr-files`
 function so a shared review link does not depend on the aggregate queue.
 
+### Live PR control
+
+`GitHubPullRequestControlClient` calls `github-pr-control` in parallel with the
+diff load. Its component-level loading state must never replace the review
+shell, reset diff scroll, or delay file navigation.
+
+The snapshot includes:
+
+- Pull request identity, head SHA, base/head branches, draft/merged state, and
+  GitHub mergeability.
+- Every current check run and legacy commit status, including whether each
+  check is required when GitHub exposes branch protection to the installation.
+- Latest effective review state per reviewer, requested reviewers, and required
+  approval counts.
+- Viewer permission and capabilities, repository merge methods, and explicit
+  merge blockers.
+- The open PR stack derived from same-repository base/head branch relationships.
+  Downstack PRs appear before the current PR and must merge first.
+
+Mutations send the snapshot's `headSha` as `expectedHeadSha`. A stale tab must
+receive `409 head_changed` and refresh instead of acting on a newer revision.
+Approvals, change requests, branch updates, and merges require an explicit
+human click; merge additionally requires an inline confirmation. Successful
+mutations update or invalidate the 15-second snapshot cache immediately.
+
 ### Authenticated workspace
 
 `GitHubWorkspaceClient` calls `github-app-workspace` with the current GitHub
@@ -261,7 +293,7 @@ The response shape is:
 ```json
 {
   "viewerLogin": "bharath",
-  "grantedScopes": ["read:org"],
+  "grantedScopes": ["read:org", "repo"],
   "installUrl": "https://github.com/apps/diffstate-reviews/installations/new",
   "accounts": [
     {
@@ -371,10 +403,10 @@ User-facing changes also require browser QA against a real PR plus desktop and
 - GitHub OAuth is the only account entry point. The same flow signs in existing
   users and creates first-time Supabase Auth users; do not build a parallel
   password store in the frontend.
-- OAuth requests `read:org` so the backend can verify private organization
-  membership and discover public collaborator repositories. It deliberately
-  does not request `repo`; private repository contents are read only through
-  explicitly installed GitHub App installations.
+- OAuth requests `read:org repo`. `read:org` verifies organization membership;
+  `repo` lets review, update-branch, and merge actions be attributed to the
+  signed-in human. Repository reads still prefer explicitly installed GitHub
+  App installations, which keeps read access repository-scoped.
 - Public repositories shared with the viewer must remain selectable when their
   account has `installed: false` and a non-zero `repositoryCount`. In that
   state, offer App installation as an upgrade for private access rather than
@@ -386,8 +418,8 @@ User-facing changes also require browser QA against a real PR plus desktop and
   owner controls installation scope.
 - Private outside-owner repositories are returned only when the owner has
   installed the App on that repository and GitHub confirms the viewer can read
-  it. Do not work around a missing owner installation by adding the broad OAuth
-  `repo` scope.
+  it. The OAuth `repo` scope is for user-attributed write actions, not a reason
+  to bypass the installation boundary when building the workspace.
 - The OAuth callback returns to the exact dashboard or PR route the user
   started from, including the root onboarding route. Auth callback parameters
   are exchanged once and removed before route selection.
@@ -462,6 +494,7 @@ npx --yes supabase@2.116.0 login
 npx --yes supabase@2.116.0 link --project-ref vtndflbwyjhpxdmuxzlb
 npx --yes supabase@2.116.0 db push --linked
 npx --yes supabase@2.116.0 functions deploy github-app-pull-requests --use-api
+npx --yes supabase@2.116.0 functions deploy github-pr-control --use-api
 ```
 
 The profile migration must be applied before releasing frontend profile sync.
