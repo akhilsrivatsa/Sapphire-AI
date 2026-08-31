@@ -1,4 +1,5 @@
 import 'package:diffstate/reviewer_identity.dart';
+import 'package:diffstate/user_profile_data.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -47,5 +48,27 @@ void main() {
     );
 
     expect(identity.avatarUrl, isNull);
+  });
+
+  test('uses the persisted SapphireAI profile when it is customized', () {
+    final identity = ReviewerIdentity.fromProfile(
+      UserProfile(
+        id: 'user-1',
+        githubLogin: 'octocat',
+        displayName: 'Mona Reviewer',
+        avatarUrl: 'https://avatars.githubusercontent.com/u/1',
+        roleTitle: 'Staff Engineer',
+        company: 'Acme',
+        reviewFocus: ReviewFocus.correctness,
+        plan: 'trial',
+        trialEndsAt: DateTime.utc(2026, 9, 14),
+        createdAt: DateTime.utc(2026, 8, 30),
+        updatedAt: DateTime.utc(2026, 8, 31),
+      ),
+    );
+
+    expect(identity.displayName, 'Mona Reviewer');
+    expect(identity.supportingText, 'Staff Engineer at Acme');
+    expect(identity.initials, 'MR');
   });
 }

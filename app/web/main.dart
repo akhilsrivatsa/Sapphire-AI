@@ -7,6 +7,7 @@ import 'package:diffstate/dashboard_page.dart';
 import 'package:diffstate/demo_review.dart';
 import 'package:diffstate/landing_page.dart';
 import 'package:diffstate/onboarding_page.dart';
+import 'package:diffstate/profile_page.dart';
 import 'package:diffstate/repository_target.dart';
 import 'package:diffstate/review_page.dart';
 import 'package:diffstate/supabase_client.dart';
@@ -43,6 +44,17 @@ Future<void> main() async {
   final repository = RepositoryTarget.fromQuery(params);
   final prNumber = int.tryParse(params['pr'] ?? '');
   final previewMode = params['preview'] == '1';
+
+  if (params['view'] == 'profile') {
+    if (authError != null) {
+      _renderAuthFailure(outputElement, authError);
+    } else if (supabase.auth.currentSession == null) {
+      LandingPage(outputElement: outputElement).render();
+    } else {
+      await ProfilePage(outputElement: outputElement).load();
+    }
+    return;
+  }
 
   if (repository == null) {
     if (supabase.auth.currentSession == null) {

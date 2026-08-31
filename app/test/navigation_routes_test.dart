@@ -96,4 +96,30 @@ void main() {
       'http://127.0.0.1:8080/?owner=acme&repo=api&pr=42&preview=1',
     );
   });
+
+  test('profile route keeps queue context and removes review state', () {
+    final route = profileRoute(
+      current: Uri.parse(
+        'https://sapphire-ai-review.vercel.app/?owner=acme&repo=api&pr=42&scope=owner&workspace_owner=acme',
+      ),
+    );
+
+    expect(
+      route.toString(),
+      'https://sapphire-ai-review.vercel.app/?owner=acme&repo=api&scope=owner&workspace_owner=acme&view=profile',
+    );
+  });
+
+  test(
+    'profile return route falls back to onboarding without a repository',
+    () {
+      final route = profileReturnRoute(
+        current: Uri.parse(
+          'https://sapphire-ai-review.vercel.app/?view=profile',
+        ),
+      );
+
+      expect(route.toString(), 'https://sapphire-ai-review.vercel.app/');
+    },
+  );
 }

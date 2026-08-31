@@ -21,6 +21,7 @@ import 'supabase_client.dart';
 import 'tree_sitter/pr_analysis.dart';
 import 'trial_entitlement.dart';
 import 'user_profile.dart';
+import 'user_profile_data.dart';
 
 /// Sets an element's HTML content. A plain Dart String can't be assigned to
 /// `innerHTML` directly — the browser API requires the JS interop wrapper,
@@ -73,6 +74,7 @@ class ReviewPage {
   String? _openAgentContextSectionId;
   String? _accountError;
   TrialEntitlement? _entitlement;
+  UserProfile? _profile;
   int _activeFileIndex = 0;
 
   ReviewPage({
@@ -109,7 +111,7 @@ class ReviewPage {
       }
 
       try {
-        await syncCurrentUserProfile();
+        _profile = await syncCurrentUserProfile();
       } catch (error) {
         _accountError = 'Account profile sync is temporarily unavailable.';
         web.console.warn('SapphireAI profile sync failed: $error'.toJS);
@@ -636,10 +638,12 @@ class ReviewPage {
   /// Renders the current reviewer separately from the repository identity.
   String _renderReviewerAccount() {
     final user = supabase.auth.currentUser!;
-    final identity = ReviewerIdentity.fromMetadata(
-      metadata: user.userMetadata,
-      email: user.email,
-    );
+    final identity = _profile == null
+        ? ReviewerIdentity.fromMetadata(
+            metadata: user.userMetadata,
+            email: user.email,
+          )
+        : ReviewerIdentity.fromProfile(_profile!);
     final avatar = identity.avatarUrl == null
         ? '<span>${_escapeHtml(identity.initials)}</span>'
         : '<img src="${_escapeHtml(identity.avatarUrl!)}" alt="">';
@@ -650,11 +654,11 @@ class ReviewPage {
     return '<div class="reviewer-account">'
         '<div class="reviewer-account-row">'
         '<div class="reviewer-avatar">$avatar</div>'
-        '<div class="reviewer-copy">'
+        '<a class="reviewer-copy" href="${_escapeHtml(profileRoute(current: Uri.base).toString())}">'
         '<span>Reviewer</span>'
         '<strong>${_escapeHtml(identity.displayName)}</strong>'
         '<small>${_escapeHtml(_reviewerSupportingText(identity))}</small>'
-        '</div>'
+        '</a>'
         '<button class="sign-out-btn" aria-label="Sign out ${_escapeHtml(identity.displayName)}">Sign out</button>'
         '</div>'
         '$error'
