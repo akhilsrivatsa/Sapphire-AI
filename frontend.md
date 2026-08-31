@@ -11,8 +11,13 @@ a frontend/backend boundary changes.
 
 ## Current product surface
 
-- The root route is a pull request dashboard for one selected repository.
-- `?owner=OWNER&repo=REPO` selects the repository whose live open PRs appear.
+- The root route is an authenticated pull request workspace with repository,
+  GitHub account/organization, and all-accessible scopes.
+- `?owner=OWNER&repo=REPO` selects one repository and remains the public-data
+  fallback when that repository is not installed for the signed-in user.
+- `?scope=owner&workspace_owner=OWNER` aggregates installed repositories for
+  one verified GitHub user or organization. `?scope=all` aggregates every
+  installation the signed-in user is authorized to enumerate.
 - `?owner=OWNER&repo=REPO&pr=NUMBER` opens one real pull request for review.
 - `?demo=agent-context` is the only fixture route. Demo content must never be
   used as a fallback for the dashboard or a real PR route.
@@ -21,9 +26,9 @@ a frontend/backend boundary changes.
 - Review state is stored per reviewer through Supabase on authenticated routes.
 - Agent context is supplied by `.diffstate/agent-context.json` at the PR head.
 
-The dashboard currently scopes to one repository at a time. Organization-wide
-or installation-wide aggregation is a future backend and UX decision, not
-something the frontend should approximate with a hardcoded list.
+Repository and pull request options come from live GitHub App installations.
+Accounts without an installation remain visible with a `Connect` action; no
+hardcoded organization or repository list is permitted.
 
 ## Frontend ownership
 
@@ -96,9 +101,9 @@ GitHub `404` means missing or private through this unauthenticated path. The
 frontend then tries the private-repository feed instead of showing an empty
 queue.
 
-### Private repository backend required
+### Exact private repository
 
-The frontend is wired to a future Supabase Edge Function named
+`GitHubAppPullRequestFeed` calls the deployed Supabase Edge Function named
 `github-app-pull-requests`.
 
 Request:
@@ -138,8 +143,67 @@ Backend requirements:
 - Distinguish invalid input (`400`), unauthenticated (`401`), unauthorized
   (`403`), not installed/not found (`404`), and upstream failure (`5xx`).
 
-Until this endpoint is deployed, private repositories show an explicit pending
-state. Individual private PR pages continue to use `github-app-pr-files`.
+Individual private PR pages use the separately deployed `github-app-pr-files`
+function so a shared review link does not depend on the aggregate queue.
+
+### Authenticated workspace
+
+`GitHubWorkspaceClient` calls `github-app-workspace` with the current GitHub
+OAuth provider token in `x-github-token`. The function uses that token only to
+verify the GitHub viewer and organization membership. Repository contents come
+through short-lived GitHub App installation tokens and neither token may be
+stored, logged, or returned.
+
+The response shape is:
+
+```json
+{
+  "viewerLogin": "bharath",
+  "grantedScopes": ["read:org"],
+  "installUrl": "https://github.com/apps/diffstate-reviews/installations/new",
+  "accounts": [
+    {
+      "login": "acme",
+      "type": "Organization",
+      "avatarUrl": "https://avatars.githubusercontent.com/...",
+      "installed": true,
+      "repositoryCount": 4
+    }
+  ],
+  "repositories": [
+    {
+      "owner": "acme",
+      "name": "api",
+      "private": true,
+      "url": "https://github.com/acme/api",
+      "defaultBranch": "main"
+    }
+  ],
+  "pullRequests": [
+    {
+      "owner": "acme",
+      "repo": "api",
+      "repositoryPrivate": true,
+      "number": 42,
+      "title": "Add organization queue",
+      "updatedAt": "2026-08-30T20:00:00Z",
+      "url": "https://github.com/acme/api/pull/42",
+      "authorLogin": "bharath",
+      "requestedReviewerLogins": ["akhil"]
+    }
+  ],
+  "warnings": []
+}
+```
+
+The backend must enumerate only the signed-in viewer's personal installation
+and installations owned by organizations returned by GitHub's `/user/orgs`
+API. It must not expose another user's personal installation merely because a
+repository is public or its slug is known. Partial repository failures belong
+in `warnings`; valid repositories and PRs should still render. The GitHub
+numeric user id from `/user` must match the GitHub identity stored on the
+Supabase Auth user; validating the two bearer tokens independently is not
+enough.
 
 ## Pull request file contract
 
@@ -204,6 +268,9 @@ User-facing changes also require browser QA against a real PR plus desktop and
 - GitHub OAuth is the only account entry point. The same flow signs in existing
   users and creates first-time Supabase Auth users; do not build a parallel
   password store in the frontend.
+- OAuth requests `read:org` so the backend can verify private organization
+  membership. It deliberately does not request `repo`; repository contents are
+  read only through explicitly installed GitHub App installations.
 - The OAuth callback returns to the exact dashboard or PR route the user
   started from. Auth callback parameters are removed after exchange.
 - Supabase Auth owns credentials, provider identities, and sessions.
@@ -211,6 +278,8 @@ User-facing changes also require browser QA against a real PR plus desktop and
   GitHub login, display name, avatar URL, and timestamps.
 - Profile RLS is owner-only: `auth.uid() = profiles.id` for select, insert, and
   update. Never authorize repository access from editable user metadata.
+- Profiles and review-state rows are user-specific. Akhil and Bharath can open
+  the same PR while retaining independent profile and review-state records.
 - Profile synchronization is best effort and must not prevent a user from
   viewing a public pull request when the profile API is temporarily unavailable.
 - Sign-in controls must show a pending state, reject duplicate clicks, render a

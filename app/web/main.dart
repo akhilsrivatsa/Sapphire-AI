@@ -7,6 +7,7 @@ import 'package:diffstate/demo_review.dart';
 import 'package:diffstate/navigation_routes.dart';
 import 'package:diffstate/repository_target.dart';
 import 'package:diffstate/review_page.dart';
+import 'package:diffstate/workspace_scope.dart';
 
 void main() {
   final outputElement =
@@ -40,6 +41,8 @@ void main() {
       repo: repository.repo,
       outputElement: outputElement,
       previewMode: previewMode,
+      workspaceScope: workspaceScopeFromQuery(params['scope']),
+      workspaceOwner: params['workspace_owner'],
     ).load();
     return;
   }
@@ -82,8 +85,7 @@ void _renderRepositoryPrompt(
 
   final form = outputElement.querySelector('#repository-picker');
   final input =
-      outputElement.querySelector('#repository-slug')
-          as web.HTMLInputElement?;
+      outputElement.querySelector('#repository-slug') as web.HTMLInputElement?;
   final error = outputElement.querySelector('#repository-error');
   if (form == null || input == null || error == null) return;
 

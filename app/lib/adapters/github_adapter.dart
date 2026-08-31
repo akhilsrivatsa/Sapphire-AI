@@ -102,6 +102,8 @@ class GitHubAdapter implements CodeHostAdapter, PullRequestFeed {
       pullRequests.addAll(
         pageItems.map(
           (item) => PullRequestSummary(
+            repositoryOwner: owner,
+            repositoryName: repo,
             number: item['number'] as int,
             title: item['title'] as String,
             updatedAt: DateTime.parse(item['updated_at'] as String),

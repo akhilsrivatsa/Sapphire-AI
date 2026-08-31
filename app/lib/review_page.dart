@@ -277,15 +277,34 @@ class ReviewPage {
   /// Shows a centered, full-page message — used for loading/error states
   /// that happen before there's a real PR to show.
   void _renderCentered(String innerHtml) {
-    _setHtml(outputElement, '<div class="centered-screen">$innerHtml</div>');
+    _setHtml(
+      outputElement,
+      '<div class="centered-screen"><div class="centered-review-state">'
+      '$_queueLink$innerHtml'
+      '</div></div>',
+    );
   }
 
-  String get _queueUrl => dashboardRoute(
-    current: Uri.base,
-    owner: owner,
-    repo: repo,
-    previewMode: !persistReviewState,
-  ).toString();
+  String get _queueUrl {
+    final params = Uri.base.queryParameters;
+    final returnScope = params['return_scope'];
+    if (persistReviewState &&
+        (returnScope == 'owner' || returnScope == 'all')) {
+      return workspaceDashboardRoute(
+        current: Uri.base,
+        owner: owner,
+        repo: repo,
+        scope: returnScope!,
+        workspaceOwner: params['return_owner'],
+      ).toString();
+    }
+    return dashboardRoute(
+      current: Uri.base,
+      owner: owner,
+      repo: repo,
+      previewMode: !persistReviewState,
+    ).toString();
+  }
 
   String get _queueLink =>
       '<a class="sidebar-queue-link" href="${_escapeHtml(_queueUrl)}">'
@@ -421,7 +440,10 @@ class ReviewPage {
             _agentContextFilter,
           ),
         )
-        .where((section) => _codeKindFilter == null || section.codeKind == _codeKindFilter)
+        .where(
+          (section) =>
+              _codeKindFilter == null || section.codeKind == _codeKindFilter,
+        )
         .toList();
     final allFilePaths = _filePathsFor(_sections);
     final visibleFilePaths = _filePathsFor(visibleSections);
@@ -656,7 +678,12 @@ class ReviewPage {
       buffer.writeln(
         '<div class="context-filters" role="group" aria-label="Filter by code kind">',
       );
-      const kindLabels = {null: 'All kinds', 'function': 'Functions', 'class': 'Classes', 'variable': 'Variables'};
+      const kindLabels = {
+        null: 'All kinds',
+        'function': 'Functions',
+        'class': 'Classes',
+        'variable': 'Variables',
+      };
       for (final kind in const [null, 'function', 'class', 'variable']) {
         final selected = kind == _codeKindFilter;
         final label = kindLabels[kind]!;
@@ -1084,7 +1111,9 @@ class ReviewPage {
       );
     }
 
-    final kindFilterButtons = outputElement.querySelectorAll('button[data-kind-filter]');
+    final kindFilterButtons = outputElement.querySelectorAll(
+      'button[data-kind-filter]',
+    );
     for (var i = 0; i < kindFilterButtons.length; i++) {
       final button = kindFilterButtons.item(i) as web.HTMLButtonElement;
       final kindValue = button.getAttribute('data-kind-filter')!;

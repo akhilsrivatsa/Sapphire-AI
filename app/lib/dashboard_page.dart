@@ -8,10 +8,12 @@ import 'adapters/github_adapter.dart';
 import 'adapters/github_app_pull_request_feed.dart';
 import 'auth.dart';
 import 'brand.dart';
+import 'github_workspace.dart';
 import 'navigation_routes.dart';
 import 'reviewer_identity.dart';
 import 'supabase_client.dart';
 import 'user_profile.dart';
+import 'workspace_scope.dart';
 
 /// Sets an element's HTML content. Duplicated from `review_page.dart`
 /// rather than shared -- see that file for why (`.toJS` interop detail,
@@ -20,8 +22,8 @@ void _setHtml(web.HTMLElement element, String html) {
   element.innerHTML = html.toJS;
 }
 
-/// Which subset of one repo's open pull requests the dashboard is
-/// currently showing. Filtering happens against data already fetched --
+/// Which subset of open pull requests the dashboard is currently showing.
+/// Filtering happens against data already fetched --
 /// switching the filter never re-fetches from GitHub.
 enum _PrFilter {
   all('All'),
@@ -40,24 +42,26 @@ enum _FeedSource {
   const _FeedSource(this.label);
 }
 
-/// Shows every open pull request in one repo, with a filter to narrow it
-/// down to just what's asking for your review or what you opened --
-/// so opening SapphireAI doesn't require already having a PR link in hand.
-///
-/// The selected repository comes from the URL. Public repositories load
-/// directly from GitHub; private repositories use a separately deployable
-/// GitHub App feed when that backend capability is available.
+/// Shows open pull requests from one repository, one account, or every
+/// authorized GitHub App installation. The concrete repository in the URL is
+/// retained as a public-repository fallback and as the review target.
 class DashboardPage {
   final String owner;
   final String repo;
   final web.HTMLElement outputElement;
   final PullRequestFeed publicFeed;
   final PullRequestFeed privateFeed;
+  final GitHubWorkspaceClient workspaceClient;
   final bool previewMode;
+  final WorkspaceScope workspaceScope;
+  final String? workspaceOwner;
 
   List<PullRequestSummary> _pullRequests = [];
+  GitHubWorkspace? _workspace;
   String? _username;
   String? _profileWarning;
+  String? _workspaceWarning;
+  bool _workspaceReconnectRequired = false;
   _PrFilter _filter = _PrFilter.all;
   _FeedSource _feedSource = _FeedSource.publicGitHub;
 
@@ -66,10 +70,14 @@ class DashboardPage {
     required this.repo,
     required this.outputElement,
     this.previewMode = false,
+    this.workspaceScope = WorkspaceScope.repository,
+    this.workspaceOwner,
     PullRequestFeed? publicFeed,
     PullRequestFeed? privateFeed,
+    GitHubWorkspaceClient? workspaceClient,
   }) : publicFeed = publicFeed ?? GitHubAdapter(),
-       privateFeed = privateFeed ?? GitHubAppPullRequestFeed();
+       privateFeed = privateFeed ?? GitHubAppPullRequestFeed(),
+       workspaceClient = workspaceClient ?? const GitHubWorkspaceClient();
 
   /// Handles a returning sign-in redirect if there is one, then either
   /// shows a sign-in prompt or loads and renders the PR list.
@@ -109,6 +117,35 @@ class DashboardPage {
         );
         return;
       }
+
+      try {
+        _workspace = await workspaceClient.fetch();
+        _username = _workspace!.viewerLogin;
+        if (_workspace!.warnings.isNotEmpty) {
+          final count = _workspace!.warnings.length;
+          _workspaceWarning =
+              '$count ${count == 1 ? 'repository' : 'repositories'} could not be synchronized. The rest of the queue is current.';
+        }
+        if (!_workspace!.grantedScopes.contains('read:org')) {
+          _workspaceReconnectRequired = true;
+          _workspaceWarning =
+              'Reconnect GitHub to include private organization memberships.';
+        }
+      } on GitHubReconnectRequired {
+        _workspaceReconnectRequired = true;
+        _workspaceWarning = 'Reconnect GitHub to load organizations and installed repositories.';
+      } on GitHubWorkspaceUnavailable {
+        _workspaceWarning = 'The organization workspace is temporarily unavailable. Showing the selected repository.';
+      } on FormatException catch (error) {
+        web.console.error('Invalid SapphireAI workspace response: $error'.toJS);
+        _workspaceWarning = 'The organization workspace returned invalid data. Showing the selected repository.';
+      }
+    }
+
+    if (_workspace != null && _selectWorkspacePullRequests()) {
+      _feedSource = _FeedSource.githubApp;
+      _render();
+      return;
     }
 
     try {
@@ -175,7 +212,7 @@ class DashboardPage {
       '<p id="auth-error" class="auth-error" role="alert"></p>'
       '<div class="auth-permission-note">'
       '<span class="auth-permission-dot"></span>'
-      '<span><strong>Identity only</strong>No repository permissions requested</span>'
+      '<span><strong>Identity and organizations</strong>No repository contents requested</span>'
       '</div>'
       '</div>'
       '</div>',
@@ -205,6 +242,102 @@ class DashboardPage {
     }
   }
 
+  String? get _effectiveWorkspaceOwner {
+    final workspace = _workspace;
+    if (workspace == null || workspace.accounts.isEmpty) return null;
+    final requested = workspaceOwner?.trim();
+    if (requested != null &&
+        workspace.accounts.any(
+          (account) => account.login.toLowerCase() == requested.toLowerCase(),
+        )) {
+      return workspace.accounts
+          .firstWhere(
+            (account) => account.login.toLowerCase() == requested.toLowerCase(),
+          )
+          .login;
+    }
+    return workspace.accounts.first.login;
+  }
+
+  GitHubWorkspaceAccount? get _activeWorkspaceAccount {
+    final workspace = _workspace;
+    final selectedOwner = _effectiveWorkspaceOwner;
+    if (workspace == null ||
+        workspaceScope != WorkspaceScope.owner ||
+        selectedOwner == null) {
+      return null;
+    }
+    for (final account in workspace.accounts) {
+      if (account.login.toLowerCase() == selectedOwner.toLowerCase()) {
+        return account;
+      }
+    }
+    return null;
+  }
+
+  bool _selectWorkspacePullRequests() {
+    final workspace = _workspace;
+    if (workspace == null) return false;
+
+    switch (workspaceScope) {
+      case WorkspaceScope.all:
+        _pullRequests = List.of(workspace.pullRequests);
+        return true;
+      case WorkspaceScope.owner:
+        final selectedOwner = _effectiveWorkspaceOwner;
+        if (selectedOwner == null) {
+          _pullRequests = [];
+          return true;
+        }
+        _pullRequests = workspace.pullRequests
+            .where(
+              (pr) =>
+                  pr.repositoryOwner?.toLowerCase() ==
+                  selectedOwner.toLowerCase(),
+            )
+            .toList();
+        return true;
+      case WorkspaceScope.repository:
+        final repositoryIsInstalled = workspace.repositories.any(
+          (repository) =>
+              repository.owner.toLowerCase() == owner.toLowerCase() &&
+              repository.name.toLowerCase() == repo.toLowerCase(),
+        );
+        if (!repositoryIsInstalled) return false;
+        _pullRequests = workspace.pullRequests
+            .where(
+              (pr) =>
+                  pr.repositoryOwner?.toLowerCase() == owner.toLowerCase() &&
+                  pr.repositoryName?.toLowerCase() == repo.toLowerCase(),
+            )
+            .toList();
+        return true;
+    }
+  }
+
+  String get _scopeTitle => switch (workspaceScope) {
+    WorkspaceScope.all => 'All accessible repositories',
+    WorkspaceScope.owner => _effectiveWorkspaceOwner ?? owner,
+    WorkspaceScope.repository => '$owner/$repo',
+  };
+
+  int get _visibleRepositoryCount => switch (workspaceScope) {
+    WorkspaceScope.repository => 1,
+    WorkspaceScope.owner =>
+      _workspace?.repositories
+              .where(
+                (repository) =>
+                    repository.owner.toLowerCase() ==
+                    _effectiveWorkspaceOwner?.toLowerCase(),
+              )
+              .length ??
+          1,
+    WorkspaceScope.all => _workspace?.repositories.length ?? 1,
+  };
+
+  String get _repositoryCountText =>
+      '$_visibleRepositoryCount ${_visibleRepositoryCount == 1 ? 'repository' : 'repositories'}';
+
   /// Every pull request matching the currently selected filter, already
   /// sorted newest-updated first (the order [fetchOpenPullRequests]
   /// returned them in).
@@ -214,11 +347,17 @@ class DashboardPage {
         return _pullRequests;
       case _PrFilter.needsReview:
         return _pullRequests
-            .where((pr) => pr.requestedReviewerLogins.contains(_username))
+            .where(
+              (pr) => pr.requestedReviewerLogins.any(
+                (login) => login.toLowerCase() == _username?.toLowerCase(),
+              ),
+            )
             .toList();
       case _PrFilter.submitted:
         return _pullRequests
-            .where((pr) => pr.authorLogin == _username)
+            .where(
+              (pr) => pr.authorLogin.toLowerCase() == _username?.toLowerCase(),
+            )
             .toList();
     }
   }
@@ -245,15 +384,36 @@ class DashboardPage {
     );
     buffer.writeln('<h1>Review queue</h1>');
     buffer.writeln(
-      '<p class="dashboard-heading-copy">${_escapeHtml('$owner/$repo')} &middot; ${_pullRequests.length} open changes</p>',
+      '<p class="dashboard-heading-copy">${_escapeHtml(_scopeTitle)} &middot; $_repositoryCountText &middot; ${_pullRequests.length} open changes</p>',
     );
     buffer.writeln('</div>');
-    buffer.writeln(_repositoryPickerHtml());
+    buffer.writeln(
+      _workspace == null
+          ? _repositoryPickerHtml()
+          : _workspacePickerHtml(_workspace!),
+    );
     buffer.writeln('</section>');
 
     if (_profileWarning != null) {
       buffer.writeln(
         '<p class="account-warning" role="status">${_escapeHtml(_profileWarning!)}</p>',
+      );
+    }
+    if (_workspaceWarning != null) {
+      final reconnectAction = _workspaceReconnectRequired
+          ? '<button id="workspace-reconnect" type="button">Reconnect GitHub</button>'
+          : '';
+      buffer.writeln(
+        '<div class="workspace-warning" role="status"><span>${_escapeHtml(_workspaceWarning!)}</span>$reconnectAction</div>',
+      );
+    }
+    final activeAccount = _activeWorkspaceAccount;
+    if (activeAccount != null && !activeAccount.installed) {
+      buffer.writeln(
+        '<div class="workspace-warning" role="status">'
+        '<span>SapphireAI is not installed for ${_escapeHtml(activeAccount.login)}. Connect the GitHub App to load its repositories and pull requests.</span>'
+        '<a class="workspace-warning-action" href="${_escapeHtml(_workspace!.installUrl)}" target="_blank" rel="noopener">Connect GitHub App</a>'
+        '</div>',
       );
     }
 
@@ -267,7 +427,7 @@ class DashboardPage {
         : _timeAgo(_pullRequests.first.updatedAt);
     buffer.writeln(
       '<section class="dashboard-metrics" aria-label="Queue overview">'
-      '${_metricHtml('Open changes', '${_pullRequests.length}', 'In this repository')}'
+      '${_metricHtml('Open changes', '${_pullRequests.length}', 'In the current scope')}'
       '${_metricHtml('Contributors', '${contributors.length}', 'With active work')}'
       '${_metricHtml('Review requests', '$reviewRequests', 'Across open changes')}'
       '${_metricHtml('Latest activity', latestActivity, 'GitHub synchronized')}'
@@ -302,7 +462,7 @@ class DashboardPage {
     );
     buffer.writeln('<h2>Pull requests</h2></div>');
     buffer.writeln(
-      '<span class="dashboard-queue-count">${visible.length} open</span>',
+      '<span class="dashboard-queue-count">${visible.length} open across $_repositoryCountText</span>',
     );
     buffer.writeln('</div>');
     if (visible.isEmpty) {
@@ -312,12 +472,16 @@ class DashboardPage {
     } else {
       buffer.writeln('<div class="pr-list">');
       for (final pr in visible) {
+        final prOwner = pr.repositoryOwner ?? owner;
+        final prRepo = pr.repositoryName ?? repo;
         final target = reviewRoute(
           current: Uri.base,
-          owner: owner,
-          repo: repo,
+          owner: prOwner,
+          repo: prRepo,
           prNumber: pr.number,
           previewMode: previewMode,
+          returnScope: workspaceScope.name,
+          returnOwner: _effectiveWorkspaceOwner,
         );
         final reviewerCount = pr.requestedReviewerLogins.length;
         final reviewState = reviewerCount == 0
@@ -337,6 +501,7 @@ class DashboardPage {
           '<span class="pr-list-meta">'
           '<span class="pr-author-avatar">${_escapeHtml(_avatarInitial(pr.authorLogin))}</span>'
           '<span>${_escapeHtml(pr.authorLogin)}</span>'
+          '${workspaceScope == WorkspaceScope.repository ? '' : '<i></i><span class="pr-repository">${_escapeHtml('$prOwner/$prRepo')}</span>'}'
           '<i></i>'
           '<span>${_reviewerLabel(reviewerCount)}</span>'
           '<i></i>'
@@ -358,6 +523,8 @@ class DashboardPage {
     _setHtml(outputElement, buffer.toString());
     _attachFilterListeners();
     _attachRepositoryPicker();
+    _attachWorkspacePicker();
+    _attachWorkspaceReconnect();
     _attachSignOutListener();
   }
 
@@ -384,7 +551,11 @@ class DashboardPage {
       '<p class="dashboard-heading-copy">Connect this repository to bring its private review queue into SapphireAI.</p>',
     );
     buffer.writeln('</div>');
-    buffer.writeln(_repositoryPickerHtml());
+    buffer.writeln(
+      _workspace == null
+          ? _repositoryPickerHtml()
+          : _workspacePickerHtml(_workspace!),
+    );
     buffer.writeln('</section>');
     final heading = installUrl == null
         ? 'Repository queue is not connected'
@@ -406,10 +577,26 @@ class DashboardPage {
     buffer.writeln('</div></main></div>');
     _setHtml(outputElement, buffer.toString());
     _attachRepositoryPicker();
+    _attachWorkspacePicker();
+    _attachWorkspaceReconnect();
     _attachSignOutListener();
   }
 
   void _writeDashboardRail(StringBuffer buffer, ReviewerIdentity? identity) {
+    final queueRoute = previewMode
+        ? dashboardRoute(
+            current: Uri.base,
+            owner: owner,
+            repo: repo,
+            previewMode: true,
+          )
+        : workspaceDashboardRoute(
+            current: Uri.base,
+            owner: owner,
+            repo: repo,
+            scope: workspaceScope.name,
+            workspaceOwner: _effectiveWorkspaceOwner,
+          );
     buffer.writeln('<aside class="dashboard-rail">');
     buffer.writeln('<div class="dashboard-brand">');
     buffer.writeln(sapphireMarkHtml);
@@ -418,7 +605,7 @@ class DashboardPage {
     buffer.writeln('<nav class="dashboard-rail-nav" aria-label="Workspace">');
     buffer.writeln('<span class="dashboard-rail-label">Workspace</span>');
     buffer.writeln(
-      '<a class="dashboard-rail-link dashboard-rail-link-active" href="${_escapeHtml(dashboardRoute(current: Uri.base, owner: owner, repo: repo, previewMode: previewMode).toString())}">'
+      '<a class="dashboard-rail-link dashboard-rail-link-active" href="${_escapeHtml(queueRoute.toString())}">'
       '<span class="dashboard-rail-icon" aria-hidden="true"><i></i><i></i><i></i></span>'
       '<span>Review queue</span>'
       '<strong>${_pullRequests.length}</strong>'
@@ -426,9 +613,9 @@ class DashboardPage {
     );
     buffer.writeln('</nav>');
     buffer.writeln('<div class="dashboard-rail-repo">');
-    buffer.writeln('<span class="dashboard-rail-label">Repository</span>');
+    buffer.writeln('<span class="dashboard-rail-label">Current scope</span>');
     buffer.writeln(
-      '<strong>${_escapeHtml(repo)}</strong><small>${_escapeHtml(owner)}</small>',
+      '<strong>${_escapeHtml(_scopeTitle)}</strong><small>$_repositoryCountText</small>',
     );
     buffer.writeln(
       '<span class="dashboard-rail-live"><i></i>Live connection</span>',
@@ -488,6 +675,85 @@ class DashboardPage {
         '</form>';
   }
 
+  String _workspacePickerHtml(GitHubWorkspace workspace) {
+    final buffer = StringBuffer('<div class="workspace-picker">');
+    buffer.writeln('<span class="workspace-picker-label">Queue scope</span>');
+    buffer.writeln('<div class="workspace-scope-links">');
+    final allRoute = workspaceDashboardRoute(
+      current: Uri.base,
+      owner: owner,
+      repo: repo,
+      scope: WorkspaceScope.all.name,
+    );
+    final allActive = workspaceScope == WorkspaceScope.all
+        ? ' workspace-scope-active'
+        : '';
+    buffer.writeln(
+      '<a class="workspace-scope-link$allActive" href="${_escapeHtml(allRoute.toString())}">All accessible <strong>${workspace.repositories.length}</strong></a>',
+    );
+    for (final account in workspace.accounts) {
+      final route = workspaceDashboardRoute(
+        current: Uri.base,
+        owner: owner,
+        repo: repo,
+        scope: WorkspaceScope.owner.name,
+        workspaceOwner: account.login,
+      );
+      final active =
+          workspaceScope == WorkspaceScope.owner &&
+              _effectiveWorkspaceOwner?.toLowerCase() ==
+                  account.login.toLowerCase()
+          ? ' workspace-scope-active'
+          : '';
+      final accessClass = account.installed
+          ? ''
+          : ' workspace-scope-unavailable';
+      final accountCount = account.installed
+          ? '${account.repositoryCount}'
+          : 'Connect';
+      buffer.writeln(
+        '<a class="workspace-scope-link$active$accessClass" href="${_escapeHtml(route.toString())}">${_escapeHtml(account.login)} <strong>$accountCount</strong></a>',
+      );
+    }
+    buffer.writeln('</div>');
+    buffer.writeln(
+      '<form id="workspace-repository-picker" class="workspace-repository-picker">'
+      '<label for="workspace-repository">Repository</label>'
+      '<select id="workspace-repository" name="repository">',
+    );
+    final currentRepositoryIsInstalled = workspace.repositories.any(
+      (repository) =>
+          repository.owner.toLowerCase() == owner.toLowerCase() &&
+          repository.name.toLowerCase() == repo.toLowerCase(),
+    );
+    if (!currentRepositoryIsInstalled) {
+      final selected = workspaceScope == WorkspaceScope.repository
+          ? ' selected'
+          : '';
+      buffer.writeln(
+        '<option value="${_escapeHtml('$owner/$repo')}"$selected>${_escapeHtml('$owner/$repo')} &middot; External or public</option>',
+      );
+    }
+    for (final repository in workspace.repositories) {
+      final selected =
+          workspaceScope == WorkspaceScope.repository &&
+              repository.owner.toLowerCase() == owner.toLowerCase() &&
+              repository.name.toLowerCase() == repo.toLowerCase()
+          ? ' selected'
+          : '';
+      final privacy = repository.isPrivate ? 'Private' : 'Public';
+      buffer.writeln(
+        '<option value="${_escapeHtml(repository.slug)}"$selected>${_escapeHtml(repository.slug)} · $privacy</option>',
+      );
+    }
+    buffer.writeln(
+      '</select><button type="submit">Open</button>'
+      '<a class="workspace-manage-access" href="${_escapeHtml(workspace.installUrl)}" target="_blank" rel="noopener">Manage GitHub access</a>'
+      '</form></div>',
+    );
+    return buffer.toString();
+  }
+
   void _attachRepositoryPicker() {
     final form = outputElement.querySelector('#repository-picker');
     final input = outputElement.querySelector(
@@ -516,6 +782,42 @@ class DashboardPage {
           previewMode: previewMode,
         );
         web.window.location.href = target.toString();
+      }).toJS,
+    );
+  }
+
+  void _attachWorkspacePicker() {
+    final form = outputElement.querySelector('#workspace-repository-picker');
+    final select = outputElement.querySelector(
+      '#workspace-repository',
+    ) as web.HTMLSelectElement?;
+    if (form == null || select == null) return;
+
+    form.addEventListener(
+      'submit',
+      ((web.Event event) {
+        event.preventDefault();
+        final parts = select.value.split('/');
+        if (parts.length != 2) return;
+        web.window.location.href = dashboardRoute(
+          current: Uri.base,
+          owner: parts[0],
+          repo: parts[1],
+          previewMode: false,
+        ).toString();
+      }).toJS,
+    );
+  }
+
+  void _attachWorkspaceReconnect() {
+    final button = outputElement.querySelector(
+      '#workspace-reconnect',
+    ) as web.HTMLButtonElement?;
+    if (button == null) return;
+    button.addEventListener(
+      'click',
+      ((web.Event _) {
+        unawaited(_startGitHubSignIn(button));
       }).toJS,
     );
   }
