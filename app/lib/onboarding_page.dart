@@ -90,8 +90,12 @@ class OnboardingPage {
     final accountRows = workspace.accounts.map((account) {
       final state = account.installed
           ? '${account.repositoryCount} repos connected'
+          : account.accessKind == GitHubWorkspaceAccountAccess.shared
+          ? '${account.repositoryCount} public repos shared'
+          : account.repositoryCount > 0
+          ? '${account.repositoryCount} public repos available'
           : 'GitHub App not installed';
-      return '<span class="onboarding-account${account.installed ? ' onboarding-account-connected' : ''}"><i></i>${_escapeHtml(account.login)}<small>$state</small></span>';
+      return '<span class="onboarding-account${account.hasRepositoryAccess ? ' onboarding-account-connected' : ''}"><i></i>${_escapeHtml(account.login)}<small>$state</small></span>';
     }).join();
 
     outputElement.innerHTML =
@@ -110,7 +114,7 @@ class OnboardingPage {
     <section class="onboarding-content">
       <span class="onboarding-eyebrow"><i></i>GitHub synchronized</span>
       <h1>Choose your first review queue</h1>
-      <p>Select a repository now. You can switch among repositories allowed by your GitHub App installation from the workspace.</p>
+      <p>Select a repository now. Public repositories shared with you appear automatically; private access follows your GitHub App installations.</p>
       <div class="onboarding-accounts">$accountRows<a href="${_escapeHtml(workspace.installUrl)}" target="_blank" rel="noopener">Manage access</a></div>
       ${workspace.warnings.isEmpty ? '' : '<p class="onboarding-warning" role="status">${workspace.warnings.length} repositories could not be synchronized. The available list is current.</p>'}
       ${workspace.repositories.isEmpty ? _emptyRepositoryHtml(workspace.installUrl) : '''

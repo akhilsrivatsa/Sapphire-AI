@@ -1,10 +1,13 @@
 import 'adapters/code_host.dart';
 import 'adapters/pull_request_feed_contract.dart';
 
+enum GitHubWorkspaceAccountAccess { personal, organization, shared }
+
 class GitHubWorkspaceAccount {
   final String login;
   final String type;
   final String? avatarUrl;
+  final GitHubWorkspaceAccountAccess accessKind;
   final bool installed;
   final int repositoryCount;
 
@@ -12,9 +15,12 @@ class GitHubWorkspaceAccount {
     required this.login,
     required this.type,
     required this.avatarUrl,
+    required this.accessKind,
     required this.installed,
     required this.repositoryCount,
   });
+
+  bool get hasRepositoryAccess => installed || repositoryCount > 0;
 }
 
 class GitHubWorkspaceRepository {
@@ -71,6 +77,7 @@ GitHubWorkspace parseGitHubWorkspace(Object? source) {
     if (raw is! Map ||
         raw['login'] is! String ||
         raw['type'] is! String ||
+        raw['accessKind'] is! String ||
         raw['installed'] is! bool ||
         raw['repositoryCount'] is! int ||
         (raw['avatarUrl'] != null && raw['avatarUrl'] is! String)) {
@@ -80,6 +87,14 @@ GitHubWorkspace parseGitHubWorkspace(Object? source) {
       login: (raw['login'] as String).trim(),
       type: raw['type'] as String,
       avatarUrl: raw['avatarUrl'] as String?,
+      accessKind: switch (raw['accessKind']) {
+        'personal' => GitHubWorkspaceAccountAccess.personal,
+        'organization' => GitHubWorkspaceAccountAccess.organization,
+        'shared' => GitHubWorkspaceAccountAccess.shared,
+        _ => throw const FormatException(
+          'Invalid GitHub workspace account access kind.',
+        ),
+      },
       installed: raw['installed'] as bool,
       repositoryCount: raw['repositoryCount'] as int,
     );

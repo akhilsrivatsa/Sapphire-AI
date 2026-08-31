@@ -164,11 +164,12 @@ function so a shared review link does not depend on the aggregate queue.
 ### Authenticated workspace
 
 `GitHubWorkspaceClient` calls `github-app-workspace` with the current GitHub
-OAuth provider token in `x-github-token`. The function uses that token only to
-verify the GitHub viewer and organization membership. Repository contents come
-through short-lived GitHub App installation tokens. The provider token is
-retained only in the reviewer's local browser session; the backend must not
-persist or log it. Installation tokens must never leave the backend.
+OAuth provider token in `x-github-token`. The function uses that token to
+verify the GitHub viewer and organization membership and to enumerate public
+repositories the viewer owns or collaborates on. Private repository contents
+come only through short-lived GitHub App installation tokens. The provider
+token is retained only in the reviewer's local browser session; the backend
+must not persist or log it. Installation tokens must never leave the backend.
 
 The response shape is:
 
@@ -182,6 +183,7 @@ The response shape is:
       "login": "acme",
       "type": "Organization",
       "avatarUrl": "https://avatars.githubusercontent.com/...",
+      "accessKind": "organization",
       "installed": true,
       "repositoryCount": 4
     }
@@ -285,8 +287,20 @@ User-facing changes also require browser QA against a real PR plus desktop and
   users and creates first-time Supabase Auth users; do not build a parallel
   password store in the frontend.
 - OAuth requests `read:org` so the backend can verify private organization
-  membership. It deliberately does not request `repo`; repository contents are
-  read only through explicitly installed GitHub App installations.
+  membership and discover public collaborator repositories. It deliberately
+  does not request `repo`; private repository contents are read only through
+  explicitly installed GitHub App installations.
+- Public repositories shared with the viewer must remain selectable when their
+  account has `installed: false` and a non-zero `repositoryCount`. In that
+  state, offer App installation as an upgrade for private access rather than
+  blocking the public queue.
+- `accessKind` is `personal`, `organization`, or `shared`. A `shared` account is
+  an outside owner discovered through a public collaborator repository. Do not
+  show the viewer an installation action for that account; tell them the owner
+  controls private access.
+- A private repository owned by an outside user or organization is not
+  discoverable by the current workspace endpoint. Do not work around this by
+  adding the broad OAuth `repo` scope.
 - The OAuth callback returns to the exact dashboard or PR route the user
   started from, including the root onboarding route. Auth callback parameters
   are exchanged once and removed before route selection.

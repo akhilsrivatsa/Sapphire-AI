@@ -1,10 +1,14 @@
 // Returns the repositories and open pull requests available to the signed-in
-// GitHub user through SapphireAI's GitHub App installations. Supabase verifies
-// the caller JWT before this handler runs. The GitHub provider token is used
-// only to verify account and organization membership; it is never persisted or
+// GitHub user. Private repository data comes only from SapphireAI GitHub App
+// installations. The narrow GitHub OAuth token also discovers public
+// repositories the viewer owns or collaborates on; it is never persisted or
 // returned.
 
 import { create, getNumericDate } from 'https://deno.land/x/djwt@v3.0.2/mod.ts';
+import {
+  githubRepositoryKey,
+  selectUninstalledPublicRepositories,
+} from '../_shared/github_workspace.ts';
 
 const GITHUB_APP_ID = Deno.env.get('GITHUB_APP_ID')!;
 const GITHUB_APP_PRIVATE_KEY = Deno.env.get('GITHUB_APP_PRIVATE_KEY')!;
@@ -43,7 +47,11 @@ type GitHubRepository = {
   private: boolean;
   html_url: string;
   default_branch: string;
-  owner: { login: string };
+  owner: {
+    login: string;
+    type?: 'User' | 'Organization';
+    avatar_url?: string;
+  };
 };
 
 type GitHubPullRequest = {
@@ -262,7 +270,8 @@ Deno.serve(async (request) => {
     }
     if (!viewerResponse.ok) {
       throw new Error(
-        `GitHub viewer lookup failed: ${viewerResponse.status} ${await viewerResponse.text()}`,
+        `GitHub viewer lookup failed: ${viewerResponse.status} ${await viewerResponse
+          .text()}`,
       );
     }
     const viewer = await viewerResponse.json() as GitHubAccount;
@@ -274,10 +283,16 @@ Deno.serve(async (request) => {
       .map((scope) => scope.trim())
       .filter(Boolean);
 
-    const organizations = await paginatedGitHub<GitHubAccount>(
-      'https://api.github.com/user/orgs',
-      githubToken,
-    );
+    const [organizations, publicAccessibleRepositories] = await Promise.all([
+      paginatedGitHub<GitHubAccount>(
+        'https://api.github.com/user/orgs',
+        githubToken,
+      ),
+      paginatedGitHub<GitHubRepository>(
+        'https://api.github.com/user/repos?affiliation=owner,collaborator,organization_member&visibility=public&sort=full_name',
+        githubToken,
+      ),
+    ]);
     const allowedOwners = new Set([
       viewer.login.toLowerCase(),
       ...organizations.map((organization) => organization.login.toLowerCase()),
@@ -319,20 +334,53 @@ Deno.serve(async (request) => {
       },
     );
 
-    const repositories = installationData.flatMap(({ repositories }) =>
-      repositories.map((repository) => ({
-        owner: repository.owner.login,
-        name: repository.name,
-        private: repository.private,
-        url: repository.html_url,
-        defaultBranch: repository.default_branch,
-      }))
-    ).sort((left, right) =>
+    const installedRepositoryKeys = new Set(
+      installationData.flatMap(({ repositories }) =>
+        repositories.map(githubRepositoryKey)
+      ),
+    );
+    const publicRepositories = selectUninstalledPublicRepositories(
+      publicAccessibleRepositories,
+      installedRepositoryKeys,
+    );
+    const publicWarnings: string[] = [];
+    const publicPullRequestGroups = await mapWithConcurrency(
+      publicRepositories,
+      6,
+      async (repository) => {
+        try {
+          return await fetchOpenPullRequests(githubToken, repository);
+        } catch (error) {
+          console.error(
+            `Failed to load public repository ${repository.owner.login}/${repository.name}`,
+            error,
+          );
+          publicWarnings.push(
+            `${repository.owner.login}/${repository.name}`,
+          );
+          return [];
+        }
+      },
+    );
+
+    const repositories = [
+      ...installationData.flatMap(({ repositories }) => repositories),
+      ...publicRepositories,
+    ].map((repository) => ({
+      owner: repository.owner.login,
+      name: repository.name,
+      private: repository.private,
+      url: repository.html_url,
+      defaultBranch: repository.default_branch,
+    })).sort((left, right) =>
       `${left.owner}/${left.name}`.localeCompare(`${right.owner}/${right.name}`)
     );
-    const pullRequests = installationData.flatMap(({ pullRequestGroups }) =>
-      pullRequestGroups.flat()
-    ).sort((left, right) =>
+    const pullRequests = [
+      ...installationData.flatMap(({ pullRequestGroups }) =>
+        pullRequestGroups.flat()
+      ),
+      ...publicPullRequestGroups.flat(),
+    ].sort((left, right) =>
       Date.parse(right.updatedAt) - Date.parse(left.updatedAt)
     );
     const repositoryCounts = new Map<string, number>();
@@ -346,7 +394,22 @@ Deno.serve(async (request) => {
         installation.account.login.toLowerCase()
       ),
     );
-    const availableAccounts = [viewer, ...organizations].filter(
+    const organizationLogins = new Set(
+      organizations.map((organization) => organization.login.toLowerCase()),
+    );
+    const publicRepositoryOwners: GitHubAccount[] = publicRepositories.map(
+      (repository) => ({
+        id: 0,
+        login: repository.owner.login,
+        type: repository.owner.type ?? 'User',
+        avatar_url: repository.owner.avatar_url ?? '',
+      }),
+    );
+    const availableAccounts = [
+      viewer,
+      ...organizations,
+      ...publicRepositoryOwners,
+    ].filter(
       (account, index, accounts) =>
         accounts.findIndex(
           (candidate) =>
@@ -362,13 +425,20 @@ Deno.serve(async (request) => {
         login: account.login,
         type: account.type,
         avatarUrl: account.avatar_url,
+        accessKind: account.login.toLowerCase() === viewer.login.toLowerCase()
+          ? 'personal'
+          : organizationLogins.has(account.login.toLowerCase())
+          ? 'organization'
+          : 'shared',
         installed: installationOwners.has(account.login.toLowerCase()),
-        repositoryCount:
-          repositoryCounts.get(account.login.toLowerCase()) ?? 0,
+        repositoryCount: repositoryCounts.get(account.login.toLowerCase()) ?? 0,
       })),
       repositories,
       pullRequests,
-      warnings: installationData.flatMap(({ warnings }) => warnings),
+      warnings: [
+        ...installationData.flatMap(({ warnings }) => warnings),
+        ...publicWarnings,
+      ],
     });
   } catch (error) {
     console.error('github-app-workspace failed', error);
