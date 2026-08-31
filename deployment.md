@@ -21,9 +21,6 @@ and deploys it to the production Vercel project.
 `master`. It performs the same checks, deploys to the dedicated preview Vercel
 project, and creates or updates one preview-link comment on the PR. Forked PRs
 do not receive deployment secrets and are intentionally skipped.
-Preview deployments use Vercel's `--public` flag so third-party reviewers can
-open the PR URL without joining the Vercel team. This does not alter production
-deployment protection.
 
 Both workflows use concurrency controls:
 
