@@ -4,9 +4,12 @@ import 'package:supabase/supabase.dart';
 import 'package:web/web.dart' as web;
 
 import 'auth_redirect.dart';
+import 'auth_session_data.dart';
 import 'supabase_client.dart';
 
 const _sessionStorageKey = 'diffstate.session';
+const _providerTokenStorageKey = 'sapphireai.github-provider-token';
+bool _authListenerAttached = false;
 
 /// Restores a previously signed-in session from local storage, and keeps
 /// local storage in sync with whatever the session becomes next (a fresh
@@ -24,29 +27,77 @@ const _sessionStorageKey = 'diffstate.session';
 /// yet. Call before [handleAuthRedirect] and before checking
 /// `supabase.auth.currentSession`.
 Future<void> restoreSession() async {
-  supabase.auth.onAuthStateChange.listen((data) {
-    final session = data.session;
-    if (session == null) {
-      web.window.localStorage.removeItem(_sessionStorageKey);
-    } else {
-      web.window.localStorage.setItem(
-        _sessionStorageKey,
-        jsonEncode(session.toJson()),
-      );
-    }
-  });
+  _attachAuthStateListener();
 
   final stored = web.window.localStorage.getItem(_sessionStorageKey);
   if (stored == null) return;
 
   try {
-    await supabase.auth.recoverSession(stored);
+    final tokenFromSession = providerTokenFromSessionJson(stored);
+    if (tokenFromSession != null) {
+      web.window.localStorage.setItem(
+        _providerTokenStorageKey,
+        tokenFromSession,
+      );
+    }
+    final providerToken = web.window.localStorage.getItem(
+      _providerTokenStorageKey,
+    );
+    await supabase.auth.recoverSession(
+      sessionJsonWithProviderToken(stored, providerToken),
+    );
   } catch (_) {
     // Stored session was invalid or expired and couldn't be refreshed --
     // fall through to the normal sign-in prompt, same as never having
     // signed in.
     web.window.localStorage.removeItem(_sessionStorageKey);
   }
+}
+
+void _attachAuthStateListener() {
+  if (_authListenerAttached) return;
+  _authListenerAttached = true;
+  supabase.auth.onAuthStateChange.listen((data) {
+    final session = data.session;
+    if (session == null) {
+      web.window.localStorage.removeItem(_sessionStorageKey);
+      if (data.event == AuthChangeEvent.signedOut) {
+        web.window.localStorage.removeItem(_providerTokenStorageKey);
+      }
+    } else {
+      final providerToken = session.providerToken?.trim();
+      if (providerToken != null && providerToken.isNotEmpty) {
+        web.window.localStorage.setItem(
+          _providerTokenStorageKey,
+          providerToken,
+        );
+      }
+      final persistedProviderToken = web.window.localStorage.getItem(
+        _providerTokenStorageKey,
+      );
+      web.window.localStorage.setItem(
+        _sessionStorageKey,
+        sessionJsonWithProviderToken(
+          jsonEncode(session.toJson()),
+          persistedProviderToken,
+        ),
+      );
+    }
+  });
+}
+
+Future<void> initializeAuth() async {
+  await restoreSession();
+  await handleAuthRedirect();
+}
+
+String? currentGitHubProviderToken() {
+  final current = supabase.auth.currentSession?.providerToken?.trim();
+  if (current != null && current.isNotEmpty) return current;
+  final stored = web.window.localStorage
+      .getItem(_providerTokenStorageKey)
+      ?.trim();
+  return stored == null || stored.isEmpty ? null : stored;
 }
 
 /// Sends the browser to GitHub's consent screen to sign in. `read:org` lets
@@ -102,4 +153,8 @@ void _removeAuthParameters(Uri uri) {
 }
 
 /// Clears the saved SapphireAI session on this browser.
-Future<void> signOutOfSapphireAI() => supabase.auth.signOut();
+Future<void> signOutOfSapphireAI() async {
+  web.window.localStorage.removeItem(_providerTokenStorageKey);
+  web.window.localStorage.removeItem(_sessionStorageKey);
+  await supabase.auth.signOut();
+}

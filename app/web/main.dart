@@ -1,18 +1,21 @@
 import 'dart:js_interop';
 
 import 'package:web/web.dart' as web;
+import 'package:diffstate/auth.dart';
 import 'package:diffstate/brand.dart';
 import 'package:diffstate/dashboard_page.dart';
 import 'package:diffstate/demo_review.dart';
-import 'package:diffstate/navigation_routes.dart';
+import 'package:diffstate/landing_page.dart';
+import 'package:diffstate/onboarding_page.dart';
 import 'package:diffstate/repository_target.dart';
 import 'package:diffstate/review_page.dart';
+import 'package:diffstate/supabase_client.dart';
 import 'package:diffstate/workspace_scope.dart';
 
-void main() {
+Future<void> main() async {
   final outputElement =
       web.document.querySelector('#output') as web.HTMLDivElement;
-  final params = Uri.base.queryParameters;
+  var params = Uri.base.queryParameters;
 
   if (params['demo'] == 'agent-context') {
     final demo = buildAgentContextDemo();
@@ -26,12 +29,32 @@ void main() {
     return;
   }
 
+  outputElement.innerHTML =
+      '<div class="onboarding-state">$sapphireMarkHtml<div class="spinner"></div></div>'
+          .toJS;
+  String? authError;
+  try {
+    await initializeAuth();
+  } catch (error) {
+    authError = _readableAuthError(error);
+  }
+  params = Uri.base.queryParameters;
+
   final repository = RepositoryTarget.fromQuery(params);
   final prNumber = int.tryParse(params['pr'] ?? '');
   final previewMode = params['preview'] == '1';
 
   if (repository == null) {
-    _renderRepositoryPrompt(outputElement, previewMode: previewMode);
+    if (supabase.auth.currentSession == null) {
+      LandingPage(outputElement: outputElement, authError: authError).render();
+    } else {
+      await OnboardingPage(outputElement: outputElement).load();
+    }
+    return;
+  }
+
+  if (authError != null) {
+    _renderAuthFailure(outputElement, authError);
     return;
   }
 
@@ -56,59 +79,21 @@ void main() {
   ).load();
 }
 
-/// Shown whenever the URL doesn't name a repository -- no hardcoded
-/// default is guessed instead, since any hardcoded repo eventually goes
-/// stale (wrong from the start, or correct until it's renamed). Reuses
-/// the same query-param convention `dashboardRoute` already builds
-/// elsewhere, so submitting this form behaves exactly like the picker
-/// already on the dashboard itself.
-void _renderRepositoryPrompt(
-  web.HTMLElement outputElement, {
-  required bool previewMode,
-}) {
-  outputElement.innerHTML =
-      '<div class="centered-screen">'
-              '<div class="sign-in-card">'
-              '$sapphireMarkHtml'
-              '<h1>Choose a repository</h1>'
-              '<p>Enter a repository to see its pull request queue.</p>'
-              '<form class="repository-picker" id="repository-picker">'
-              '<label for="repository-slug">Repository</label>'
-              '<input id="repository-slug" name="repository" placeholder="owner/repo" '
-              'autocomplete="off" spellcheck="false" aria-describedby="repository-error">'
-              '<button type="submit">Load</button>'
-              '<span id="repository-error" class="repository-error" role="alert"></span>'
-              '</form>'
-              '</div>'
-              '</div>'
-          .toJS;
-
-  final form = outputElement.querySelector('#repository-picker');
-  final input =
-      outputElement.querySelector('#repository-slug') as web.HTMLInputElement?;
-  final error = outputElement.querySelector('#repository-error');
-  if (form == null || input == null || error == null) return;
-
-  form.addEventListener(
-    'submit',
-    ((web.Event event) {
-      event.preventDefault();
-      final parts = input.value
-          .trim()
-          .split('/')
-          .where((part) => part.isNotEmpty)
-          .toList();
-      if (parts.length != 2) {
-        error.textContent = 'Use owner/repository.';
-        return;
-      }
-      final target = dashboardRoute(
-        current: Uri.base,
-        owner: parts[0],
-        repo: parts[1],
-        previewMode: previewMode,
-      );
-      web.window.location.href = target.toString();
-    }).toJS,
-  );
+String _readableAuthError(Object error) {
+  final text = error.toString().replaceFirst('Exception: ', '').trim();
+  if (text.isEmpty) return 'GitHub sign-in could not be completed.';
+  return text;
 }
+
+void _renderAuthFailure(web.HTMLElement outputElement, String message) {
+  outputElement.innerHTML =
+      '<div class="onboarding-state">$sapphireMarkHtml<h1>GitHub sign-in did not complete</h1><p>${_escapeHtml(message)}</p><a href="/">Return home</a></div>'
+          .toJS;
+}
+
+String _escapeHtml(String value) => value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');

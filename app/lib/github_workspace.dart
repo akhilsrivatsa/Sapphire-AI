@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:supabase/supabase.dart';
 
+import 'auth.dart';
 import 'github_workspace_contract.dart';
 import 'supabase_client.dart';
 
@@ -19,7 +20,7 @@ class GitHubWorkspaceClient {
   const GitHubWorkspaceClient();
 
   Future<GitHubWorkspace> fetch() async {
-    final providerToken = supabase.auth.currentSession?.providerToken;
+    final providerToken = currentGitHubProviderToken();
     if (providerToken == null || providerToken.isEmpty) {
       throw const GitHubReconnectRequired();
     }
