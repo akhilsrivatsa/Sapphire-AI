@@ -42,9 +42,15 @@ interface ExplainRequest {
   variableName: string | null;
 }
 
-// Same cap explain-pr and classify-pr use -- one outlier huge file
-// shouldn't silently blow up the request.
-const MAX_CHARS_PER_FILE = 20000;
+// Raised from 20,000 to 100,000 on 2026-08-31 alongside classify-pr's
+// same fix -- this one is worse when too low, since content is truncated
+// from the start of the file: if the reviewer's selected startLine/endLine
+// falls past the cutoff, this function can't see the very block it's
+// being asked to explain. 100,000 covers files several times the size of
+// anything currently in this repo; still not a guarantee for an
+// arbitrarily large file with a selection near the end, but a real
+// improvement over the old cap.
+const MAX_CHARS_PER_FILE = 100000;
 
 function numberLines(content: string): string {
   return content

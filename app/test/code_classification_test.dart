@@ -52,6 +52,51 @@ void main() {
     });
 
     test(
+      'prefers the narrowest enclosing definition when definitions nest',
+      () {
+        // A chunk inside a method inside a class -- both the class and
+        // the method fully contain it, but the method is the specific,
+        // useful label. Found live-testing against a real 1400-line file
+        // where this picked the outer class every time (first match in
+        // list order) instead of the actual method.
+        final chunk = _chunk(
+          filePath: 'lib/review_page.dart',
+          startLine: 773,
+          endLine: 780,
+          stableId: 'chunk-1',
+        );
+        final response = {
+          'files': [
+            {
+              'path': 'lib/review_page.dart',
+              'definitions': [
+                {
+                  'name': 'ReviewPage',
+                  'kind': 'class',
+                  'startLine': 42,
+                  'endLine': 1410,
+                },
+                {
+                  'name': '_renderFileLinks',
+                  'kind': 'function',
+                  'startLine': 770,
+                  'endLine': 790,
+                },
+              ],
+              'references': [],
+            },
+          ],
+        };
+
+        final result = mapClassificationResponse(response, {
+          'lib/review_page.dart': [chunk],
+        });
+
+        expect(result['chunk-1']?.kind, 'function');
+      },
+    );
+
+    test(
       'leaves a chunk unclassified when no definition contains its whole range',
       () {
         // A whole-new-file chunk spans several functions -- no single

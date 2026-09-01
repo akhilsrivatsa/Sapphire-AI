@@ -46,14 +46,27 @@ Map<String, SectionCodeContext> mapClassificationResponse(
         (fileEntry['definitions'] as List?)?.cast<Map<String, dynamic>>() ??
         const [];
     for (final chunk in chunks) {
+      // Prefer the *smallest* definition that contains this chunk, not
+      // just the first one in list order -- definitions nest (a method
+      // inside a class inside a file), and without this a chunk deep
+      // inside a small method would get labeled with whatever broad
+      // definition happens to come first in Gemini's response (often the
+      // enclosing class), instead of the specific method that actually
+      // describes it.
       Map<String, dynamic>? enclosing;
       for (final definition in definitions) {
         final startLine = definition['startLine'] as int?;
         final endLine = definition['endLine'] as int?;
         if (startLine == null || endLine == null) continue;
-        if (startLine <= chunk.startLine && endLine >= chunk.endLine) {
+        if (startLine > chunk.startLine || endLine < chunk.endLine) continue;
+        final currentSpan = endLine - startLine;
+        final enclosingStart = enclosing?['startLine'] as int?;
+        final enclosingEnd = enclosing?['endLine'] as int?;
+        final enclosingSpan = enclosingStart == null || enclosingEnd == null
+            ? null
+            : enclosingEnd - enclosingStart;
+        if (enclosingSpan == null || currentSpan < enclosingSpan) {
           enclosing = definition;
-          break;
         }
       }
       results[chunk.stableId] = SectionCodeContext(
