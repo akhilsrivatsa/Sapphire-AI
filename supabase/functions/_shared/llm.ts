@@ -60,11 +60,81 @@ export class LlmApiError extends Error {}
 /// The provider's response wasn't valid JSON, or had no content at all.
 export class LlmParseError extends Error {}
 
+function currentProvider(): string {
+  return (Deno.env.get("LLM_PROVIDER") ?? "gemini").trim().toLowerCase();
+}
+
+/// A safe cap on how many characters of source text to send in one
+/// request, callers should apply themselves before building a prompt --
+/// this file has no way to truncate a caller's prompt after the fact.
+/// Provider-specific because the real constraint isn't the same shape
+/// per provider: Gemini's free tier is stingy on *request count*
+/// (20/day) but has a large context window, so a big single file is
+/// fine; Groq's free tier is generous on request count but caps
+/// `openai/gpt-oss-20b` at 8,000 *tokens per minute* -- found live, a
+/// real 83,550-character file (~25,768 tokens) blew straight through
+/// that in one request. 20,000 characters is a conservative budget that
+/// leaves headroom for the system instruction, schema, and output
+/// tokens within an 8,000 TPM window; Gemini keeps its original
+/// generous 100,000.
+export function maxPromptChars(): number {
+  return currentProvider() === "groq" ? 20000 : 100000;
+}
+
+/// Numbers every line of [content] by its real position in the file,
+/// then -- only if the whole numbered file doesn't fit in [budget] --
+/// keeps a window around [startLine]-[endLine] instead of cutting from
+/// the top of the file. Numbering happens *before* windowing
+/// specifically so a kept line's number always matches its real position
+/// in the file; numbering a window on its own would restart from 1 and
+/// silently lie about which lines the model is looking at.
+///
+/// Found live: truncating from the start of the file (the original
+/// behavior) meant a selection deep in a large file could fall entirely
+/// outside the kept portion -- explain-block couldn't see the very block
+/// it was asked to explain. That was already a known risk with a
+/// generous budget; it became the common case the moment Groq's much
+/// smaller free-tier per-request budget was added.
+export function windowedNumberedContent(
+  content: string,
+  startLine: number,
+  endLine: number,
+  budget: number,
+): string {
+  const numbered = content.split("\n").map((line, index) =>
+    `${index + 1}: ${line}`
+  );
+  const total = numbered.length;
+  const full = numbered.join("\n");
+  if (full.length <= budget) return full;
+
+  let lo = Math.max(0, Math.min(startLine - 1, total - 1));
+  let hi = Math.max(0, Math.min(endLine - 1, total - 1));
+  let length = numbered.slice(lo, hi + 1).join("\n").length;
+  let expandUp = true;
+
+  while (length < budget && (lo > 0 || hi < total - 1)) {
+    if (expandUp ? lo > 0 : hi >= total - 1) {
+      if (lo === 0) break;
+      lo--;
+      length += numbered[lo].length + 1;
+    } else {
+      hi++;
+      length += numbered[hi].length + 1;
+    }
+    expandUp = !expandUp;
+  }
+
+  const windowed = numbered.slice(lo, hi + 1).join("\n");
+  const prefix = lo > 0 ? `… (lines 1-${lo} omitted)\n` : "";
+  const suffix = hi < total - 1 ? `\n… (lines ${hi + 2}-${total} omitted)` : "";
+  return prefix + windowed + suffix;
+}
+
 export function generateStructuredJson(
   request: LlmRequest,
 ): Promise<unknown> {
-  const provider = (Deno.env.get("LLM_PROVIDER") ?? "gemini").trim()
-    .toLowerCase();
+  const provider = currentProvider();
   if (provider === "groq") return generateWithGroq(request);
   if (provider === "gemini") return generateWithGemini(request);
   throw new LlmNotConfigured(

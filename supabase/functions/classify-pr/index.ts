@@ -30,6 +30,7 @@ import {
   LlmNotConfigured,
   LlmParseError,
   LlmRateLimited,
+  maxPromptChars,
 } from "../_shared/llm.ts";
 
 const corsHeaders = {
@@ -50,15 +51,6 @@ interface RequestFile {
   content: string;
 }
 
-// Raised from 20,000 to 100,000 on 2026-08-31 after live-testing against
-// this repo's own review_page.dart (52,326 chars): the old cap silently
-// cut off everything past roughly the file's first third, so real diff
-// chunks later in the file got no definitions at all to match against --
-// not a containment-strictness issue, a truncation one. 100,000 covers
-// files several times the size of anything currently in this repo, well
-// within either provider's real context window.
-const MAX_CHARS_PER_FILE = 100000;
-
 // Prepends a line number to every line, 1-indexed -- feeding the model
 // numbers that are already there is what makes its reported line numbers
 // trustworthy, rather than asking it to count from scratch (the same
@@ -70,15 +62,29 @@ function numberLines(content: string): string {
     .join("\n");
 }
 
+// Spends a shared character budget (see maxPromptChars in
+// ../_shared/llm.ts) across every changed file combined, not per file --
+// classify-pr batches the whole PR into one request, so a per-file-only
+// cap doesn't prevent the total request from still overflowing a
+// provider's real limit. Found live: a single real 83,550-character file
+// alone blew through Groq's free-tier 8,000-tokens-per-minute cap for
+// gpt-oss-20b in one request. Once the budget runs out, remaining files
+// are skipped entirely (not silently truncated mid-file) so whichever
+// files are included stay complete and useful rather than every file
+// being partially cut off.
 function buildPrompt(files: RequestFile[]): string {
-  const parts = files.map((file) => {
-    const trimmed = file.content.length > MAX_CHARS_PER_FILE
-      ? `${
-        file.content.slice(0, MAX_CHARS_PER_FILE)
-      }\n… (truncated, file is longer)`
+  const budget = maxPromptChars();
+  let used = 0;
+  const parts: string[] = [];
+  for (const file of files) {
+    if (used >= budget) break;
+    const remaining = budget - used;
+    const trimmed = file.content.length > remaining
+      ? `${file.content.slice(0, remaining)}\n… (truncated, file is longer)`
       : file.content;
-    return `## ${file.path}\n\n${numberLines(trimmed)}`;
-  });
+    parts.push(`## ${file.path}\n\n${numberLines(trimmed)}`);
+    used += trimmed.length;
+  }
   return (
     "Here are the changed files from one pull request. Every line is prefixed with its line number -- " +
     "use those numbers directly in your output, do not recompute them.\n\n" +

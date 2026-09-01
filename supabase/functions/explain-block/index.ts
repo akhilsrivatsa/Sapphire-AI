@@ -31,6 +31,8 @@ import {
   LlmNotConfigured,
   LlmParseError,
   LlmRateLimited,
+  maxPromptChars,
+  windowedNumberedContent,
 } from "../_shared/llm.ts";
 
 const corsHeaders = {
@@ -54,34 +56,18 @@ interface ExplainRequest {
   variableName: string | null;
 }
 
-// Raised from 20,000 to 100,000 on 2026-08-31 alongside classify-pr's
-// same fix -- this one is worse when too low, since content is truncated
-// from the start of the file: if the reviewer's selected startLine/endLine
-// falls past the cutoff, this function can't see the very block it's
-// being asked to explain. 100,000 covers files several times the size of
-// anything currently in this repo; still not a guarantee for an
-// arbitrarily large file with a selection near the end, but a real
-// improvement over the old cap.
-const MAX_CHARS_PER_FILE = 100000;
-
-function numberLines(content: string): string {
-  return content
-    .split("\n")
-    .map((line, index) => `${index + 1}: ${line}`)
-    .join("\n");
-}
-
 function buildPrompt(req: ExplainRequest): string {
-  const trimmed = req.content.length > MAX_CHARS_PER_FILE
-    ? `${
-      req.content.slice(0, MAX_CHARS_PER_FILE)
-    }\n… (truncated, file is longer)`
-    : req.content;
+  const numbered = windowedNumberedContent(
+    req.content,
+    req.startLine,
+    req.endLine,
+    maxPromptChars(),
+  );
 
   const base =
-    `Here is the full content of ${req.filePath}, every line prefixed with its line number:\n\n${
-      numberLines(trimmed)
-    }\n\n` +
+    `Here is the content of ${req.filePath}, every line prefixed with its real line number in the file (a long ` +
+    `file may have some lines omitted -- omissions are noted, and the reviewer's selection below is always kept ` +
+    `in full):\n\n${numbered}\n\n` +
     `The reviewer selected lines ${req.startLine}-${req.endLine} and wants that specific block explained. ` +
     "Focus only on that block -- use the rest of the file only as context for understanding it (e.g. what a called " +
     "function does, what a type looks like). Don't describe the whole file.";
