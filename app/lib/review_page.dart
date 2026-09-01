@@ -1634,16 +1634,20 @@ class ReviewPage {
   String _renderAgentContextDrawer(Section section, AgentContext context) {
     final buffer = StringBuffer();
     buffer.writeln(
-      '<aside class="context-drawer" role="dialog" aria-label="Agent context">',
+      '<aside class="context-drawer" role="dialog" aria-modal="true" '
+      'aria-label="Change context" tabindex="-1">',
     );
     buffer.writeln('<div class="context-drawer-header">');
-    buffer.writeln('<div>');
-    buffer.writeln('<span class="drawer-eyebrow">Agent context</span>');
+    buffer.writeln('<div class="drawer-title">');
+    buffer.writeln('<span class="drawer-eyebrow">Change context</span>');
     buffer.writeln('<h2>${_escapeHtml(_basename(section.filePath))}</h2>');
-    buffer.writeln('<p>Lines ${section.startLine}-${section.endLine}</p>');
+    buffer.writeln(
+      '<p>${_escapeHtml(section.filePath)} &middot; lines ${section.startLine}-${section.endLine}</p>',
+    );
     buffer.writeln('</div>');
     buffer.writeln(
-      '<button class="drawer-close" aria-label="Close agent context">&times;</button>',
+      '<button class="drawer-close" type="button" title="Close" '
+      'aria-label="Close change context">&times;</button>',
     );
     buffer.writeln('</div>');
 
@@ -1658,44 +1662,38 @@ class ReviewPage {
     );
     buffer.writeln(
       '<span class="confidence confidence-${context.confidenceLabel.toLowerCase()}">'
-      '${_escapeHtml(context.confidenceLabel)} confidence</span>',
+      '${_escapeHtml(context.confidenceLabel)}</span>',
     );
     buffer.writeln('</div>');
 
-    buffer.writeln('<details class="context-block prompt-block" open>');
-    buffer.writeln(
-      '<summary><span>Originating prompt</span><span class="prompt-version">v${context.promptVersion}</span></summary>',
-    );
-    buffer.writeln('<p>${_escapeHtml(context.prompt)}</p>');
-    buffer.writeln('</details>');
-
-    buffer.writeln('<section class="context-block reasoning-block">');
-    buffer.writeln('<div class="context-block-title">Reasoning summary</div>');
+    buffer.writeln('<section class="context-summary">');
+    buffer.writeln('<span class="context-summary-label">What changed</span>');
+    buffer.writeln('<h3>${_escapeHtml(context.outcomeSummary)}</h3>');
+    buffer.writeln('<div class="context-summary-reason">');
+    buffer.writeln('<span>Why this approach</span>');
     buffer.writeln('<p>${_escapeHtml(context.reasoningSummary)}</p>');
-    buffer.writeln(
-      '<div class="summary-outcome"><span>Result</span>${_escapeHtml(context.outcomeSummary)}</div>',
-    );
+    buffer.writeln('</div>');
     buffer.writeln('</section>');
 
     if (context.disagreementDetected && context.disagreementSummary != null) {
-      buffer.writeln('<section class="context-block disagreement-block">');
-      buffer.writeln(
-        '<div class="context-block-title">Human disagreement</div>',
-      );
+      buffer.writeln('<section class="context-alert">');
+      buffer.writeln('<span>Reviewer attention</span>');
       buffer.writeln('<p>${_escapeHtml(context.disagreementSummary!)}</p>');
       buffer.writeln('</section>');
     }
 
     if (context.evidence.isNotEmpty) {
-      buffer.writeln('<section class="context-section">');
+      buffer.writeln('<section class="context-section evidence-section">');
       buffer.writeln(
         '<div class="context-section-heading"><h3>Evidence</h3><span>${context.evidence.length}</span></div>',
       );
       buffer.writeln('<div class="evidence-list">');
       for (final evidence in context.evidence) {
         buffer.writeln('<div class="evidence-item">');
+        buffer.writeln('<div>');
         buffer.writeln('<strong>${_escapeHtml(evidence.label)}</strong>');
         buffer.writeln('<p>${_escapeHtml(evidence.detail)}</p>');
+        buffer.writeln('</div>');
         buffer.writeln(
           '<code>${_escapeHtml(evidence.filePath)}:${_escapeHtml(evidence.locationLabel)}</code>',
         );
@@ -1705,10 +1703,19 @@ class ReviewPage {
       buffer.writeln('</section>');
     }
 
-    buffer.writeln('<section class="context-section">');
+    buffer.writeln('<details class="context-details">');
     buffer.writeln(
-      '<div class="context-section-heading"><h3>Activity</h3><span>${context.activities.length} steps</span></div>',
+      '<summary><span><strong>Prompt and activity</strong>'
+      '<small>${context.activities.length} recorded steps</small></span>'
+      '<i aria-hidden="true">&#8964;</i></summary>',
     );
+    buffer.writeln('<div class="context-details-body">');
+    buffer.writeln('<div class="prompt-detail">');
+    buffer.writeln(
+      '<div><span>Originating prompt</span><small>v${context.promptVersion}</small></div>',
+    );
+    buffer.writeln('<p>${_escapeHtml(context.prompt)}</p>');
+    buffer.writeln('</div>');
     buffer.writeln('<div class="activity-timeline">');
     for (final activity in context.activities) {
       buffer.writeln(
@@ -1730,7 +1737,8 @@ class ReviewPage {
       buffer.writeln('</div>');
     }
     buffer.writeln('</div>');
-    buffer.writeln('</section>');
+    buffer.writeln('</div>');
+    buffer.writeln('</details>');
 
     buffer.writeln('</div>');
     buffer.writeln('</aside>');
@@ -1805,6 +1813,20 @@ class ReviewPage {
       control.addEventListener(
         'click',
         ((web.Event _) {
+          _openAgentContextSectionId = null;
+          _render();
+        }).toJS,
+      );
+    }
+
+    final drawer =
+        outputElement.querySelector('.context-drawer') as web.HTMLElement?;
+    if (drawer != null) {
+      drawer.focus();
+      drawer.addEventListener(
+        'keydown',
+        ((web.KeyboardEvent event) {
+          if (event.key != 'Escape') return;
           _openAgentContextSectionId = null;
           _render();
         }).toJS,

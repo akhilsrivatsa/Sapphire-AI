@@ -96,6 +96,11 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
   the reviewer away from the completed review.
 - Empty checks, reviews, and stack states belong in compact status rows rather
   than full-height sections. Expand inline detail only when live items exist.
+- Agent context opens as a fixed inspector over the workspace and must never
+  resize the code review columns. Lead with the observable outcome, concise
+  rationale, and evidence; keep the originating prompt and chronological
+  activity in a collapsed disclosure. The inspector closes by button, backdrop,
+  or Escape and becomes full-width only on small screens.
 - Reserve red for an actual failed gate or destructive outcome. Recoverable
   connection and permission states use neutral or amber treatment and must say
   whether local review progress is preserved.
