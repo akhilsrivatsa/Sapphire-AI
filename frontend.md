@@ -293,6 +293,9 @@ receive `409 head_changed` and refresh instead of acting on a newer revision.
 Approvals, change requests, branch updates, and merges require an explicit
 human click; merge additionally requires an inline confirmation. Successful
 mutations update or invalidate the 15-second snapshot cache immediately.
+The backend must compare GitHub logins case-insensitively and reject approvals
+or change requests when the signed-in viewer authored the pull request. The UI
+mirrors this rule with disabled review controls, but it is never the authority.
 Approval responses include a fresh snapshot so a newly satisfied approval gate
 enables merge in place. Each stack layer uses the repository's allowed squash,
 merge-commit, or rebase method; SapphireAI guides branch-derived stacks from the
