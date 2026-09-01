@@ -19,17 +19,35 @@ class StateTrace {
   const StateTrace({required this.variableName, required this.examples});
 }
 
+/// How risky/complicated a selected block is to reason about -- a
+/// judgment call made on demand, alongside the explanation, not a
+/// background scan that flags things unprompted.
+enum RiskLevel { low, medium, high }
+
+/// A risk assessment for one selected block: how risky it is, and a
+/// concrete reason why -- not just a bare label.
+class CodeRisk {
+  final RiskLevel level;
+  final String reason;
+
+  const CodeRisk({required this.level, required this.reason});
+}
+
 /// The result of asking to explain one selected block. [notableVariables]
 /// lists names worth tracing further; [stateTrace] is only present when
-/// the request specifically asked about one of them.
+/// the request specifically asked about one of them; [risk] is a
+/// best-effort assessment -- null if the response didn't include a
+/// recognizable one.
 class ExplainBlockResult {
   final String explanation;
   final List<String> notableVariables;
+  final CodeRisk? risk;
   final StateTrace? stateTrace;
 
   const ExplainBlockResult({
     required this.explanation,
     required this.notableVariables,
+    this.risk,
     this.stateTrace,
   });
 }
@@ -68,8 +86,22 @@ ExplainBlockResult parseExplainBlockResult(Map<String, dynamic> json) {
   return ExplainBlockResult(
     explanation: explanation,
     notableVariables: notableVariables,
+    risk: _parseRisk(json['risk']),
     stateTrace: stateTrace,
   );
+}
+
+CodeRisk? _parseRisk(dynamic json) {
+  if (json is! Map<String, dynamic>) return null;
+  final level = switch (json['level']) {
+    'low' => RiskLevel.low,
+    'medium' => RiskLevel.medium,
+    'high' => RiskLevel.high,
+    _ => null,
+  };
+  final reason = json['reason'];
+  if (level == null || reason is! String) return null;
+  return CodeRisk(level: level, reason: reason);
 }
 
 StateTraceExample _parseExample(Map<String, dynamic> json) {

@@ -71,5 +71,49 @@ void main() {
 
       expect(result.stateTrace, isNull);
     });
+
+    test('parses a risk assessment', () {
+      final result = parseExplainBlockResult({
+        'explanation': 'A short explanation.',
+        'notableVariables': [],
+        'risk': {
+          'level': 'high',
+          'reason': 'Mutates shared state without a lock.',
+        },
+      });
+
+      expect(result.risk, isNotNull);
+      expect(result.risk!.level, RiskLevel.high);
+      expect(result.risk!.reason, 'Mutates shared state without a lock.');
+    });
+
+    test('treats a missing risk as null rather than throwing', () {
+      final result = parseExplainBlockResult({
+        'explanation': 'A short explanation.',
+        'notableVariables': [],
+      });
+
+      expect(result.risk, isNull);
+    });
+
+    test('ignores a risk with an unrecognized level instead of throwing', () {
+      final result = parseExplainBlockResult({
+        'explanation': 'A short explanation.',
+        'notableVariables': [],
+        'risk': {'level': 'critical', 'reason': 'Not a real level.'},
+      });
+
+      expect(result.risk, isNull);
+    });
+
+    test('ignores a risk missing its reason instead of throwing', () {
+      final result = parseExplainBlockResult({
+        'explanation': 'A short explanation.',
+        'notableVariables': [],
+        'risk': {'level': 'low'},
+      });
+
+      expect(result.risk, isNull);
+    });
   });
 }
