@@ -19,6 +19,23 @@ DiffChunk _chunk({
 }
 
 void main() {
+  group('isLockfile', () {
+    test('recognizes common lockfiles by their exact basename', () {
+      expect(isLockfile('package-lock.json'), isTrue);
+      expect(isLockfile('frontend/package-lock.json'), isTrue);
+      expect(isLockfile('backend/yarn.lock'), isTrue);
+      expect(isLockfile('Gemfile.lock'), isTrue);
+      expect(isLockfile('go.sum'), isTrue);
+    });
+
+    test('does not flag real source files', () {
+      expect(isLockfile('lib/checkout.dart'), isFalse);
+      expect(isLockfile('package.json'), isFalse);
+      expect(isLockfile('src/lockfile_parser.js'), isFalse);
+    });
+  });
+
+
   group('mapClassificationResponse', () {
     test('labels a chunk whose full range is contained by one definition', () {
       final chunk = _chunk(

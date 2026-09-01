@@ -1,5 +1,37 @@
 import 'models.dart';
 
+/// Well-known dependency-lockfile filenames, across common ecosystems --
+/// excluded from classification entirely. These aren't reviewable source
+/// code (no meaningful functions/classes/variables/branches/loops to
+/// badge, no useful "may relate to" links), and they can be enormous
+/// relative to real source files: a single real `package-lock.json`
+/// blew a real `classify-pr` request past Groq's free-tier per-request
+/// token budget on its own, found live against a real PR, even after
+/// the file-content budget itself was already capped.
+const _lockfileNames = {
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'Gemfile.lock',
+  'Cargo.lock',
+  'poetry.lock',
+  'Pipfile.lock',
+  'composer.lock',
+  'go.sum',
+  'mix.lock',
+};
+
+/// Whether [filePath] is a well-known dependency lockfile, matched by
+/// its exact basename (case-sensitive, matching how these files are
+/// conventionally named) -- not something worth spending classification
+/// budget on.
+bool isLockfile(String filePath) {
+  final slash = filePath.lastIndexOf('/');
+  final name = slash == -1 ? filePath : filePath.substring(slash + 1);
+  return _lockfileNames.contains(name);
+}
+
 /// Per-section results of structural classification: what kind of code
 /// this section touches, and which other sections in the same PR plausibly
 /// relate to it (e.g. a changed function and a call site that uses it,
