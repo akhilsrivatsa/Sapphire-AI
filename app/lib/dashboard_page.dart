@@ -166,7 +166,8 @@ class DashboardPage {
           _workspaceWarning =
               '$count ${count == 1 ? 'repository' : 'repositories'} could not be synchronized. The rest of the queue is current.';
         }
-        if (!_workspace!.grantedScopes.contains('read:org')) {
+        if (_workspace!.oauthScopeMetadataAvailable &&
+            !_workspace!.grantedScopes.contains('read:org')) {
           _workspaceReconnectRequired = true;
           _workspaceWarning =
               'Reconnect GitHub to include private organization memberships.';

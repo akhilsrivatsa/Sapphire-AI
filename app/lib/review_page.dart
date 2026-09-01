@@ -690,7 +690,10 @@ class ReviewPage {
   String _renderPullRequestControlContents() {
     final buffer = StringBuffer();
     buffer.writeln('<div class="merge-center-header">');
-    buffer.writeln('<div><span>GitHub</span><h2>Merge center</h2></div>');
+    buffer.writeln(
+      '<div class="merge-center-title"><span class="github-connection-mark"></span>'
+      '<div><h2>Pull request</h2><span>Live GitHub status</span></div></div>',
+    );
     buffer.writeln(
       '<button id="refresh-pr-control" class="icon-button" type="button" '
       'title="Refresh GitHub status" aria-label="Refresh GitHub status" '
@@ -700,9 +703,9 @@ class ReviewPage {
 
     if (supabase.auth.currentSession == null) {
       buffer.writeln(
-        '<div class="merge-center-empty"><strong>Live GitHub status</strong>'
-        '<p>Sign in to load checks, reviews, stack position, and merge actions.</p>'
-        '<button id="connect-pr-control" class="control-primary" type="button">Connect GitHub</button></div>',
+        '<div class="merge-center-empty"><strong>Connect your review</strong>'
+        '<p>Keep checks, approvals, and merge readiness in sync with GitHub.</p>'
+        '<button id="connect-pr-control" class="control-primary" type="button">Continue with GitHub</button></div>',
       );
       return buffer.toString();
     }
@@ -735,13 +738,17 @@ class ReviewPage {
         ? 'Closed'
         : ready
         ? 'Ready to merge'
+        : !snapshot.viewer.writeScopeGranted
+        ? 'GitHub access needed'
         : pull.mergeable == null
         ? 'Calculating'
-        : 'Merge blocked';
+        : 'Needs attention';
     final readinessClass = pull.merged
         ? 'ready'
         : ready
         ? 'ready'
+        : !snapshot.viewer.writeScopeGranted
+        ? 'attention'
         : pull.mergeable == null
         ? 'pending'
         : 'blocked';
@@ -749,7 +756,8 @@ class ReviewPage {
     buffer.writeln('<section class="control-section control-summary">');
     buffer.writeln(
       '<a class="control-pr-title" href="${_escapeHtml(pull.url)}" target="_blank" rel="noopener">'
-      '<span>#${pull.number}</span>${_escapeHtml(pull.title)}</a>',
+      '<span>#${pull.number}</span><strong>${_escapeHtml(pull.title)}</strong>'
+      '<i aria-hidden="true">&#8599;</i></a>',
     );
     buffer.writeln(
       '<div class="control-branches"><code>${_escapeHtml(pull.baseRef)}</code>'
@@ -757,28 +765,40 @@ class ReviewPage {
     );
     buffer.writeln(
       '<div class="merge-readiness $readinessClass"><i></i><strong>$readinessLabel</strong>'
-      '<span>${_escapeHtml(snapshot.viewer.permission)} access</span></div>',
+      '<span>${!snapshot.viewer.writeScopeGranted ? 'Reconnect to continue' : '${_escapeHtml(snapshot.viewer.permission)} access'}</span></div>',
     );
-    if (snapshot.blockedReasons.isNotEmpty && !pull.merged) {
+    final visibleBlockers = snapshot.blockedReasons
+        .where((reason) => !reason.toLowerCase().contains('reconnect github'))
+        .toList();
+    if (visibleBlockers.isNotEmpty && !pull.merged) {
       buffer.writeln('<ul class="merge-blockers">');
-      for (final reason in snapshot.blockedReasons) {
+      for (final reason in visibleBlockers) {
         buffer.writeln('<li>${_escapeHtml(reason)}</li>');
       }
       buffer.writeln('</ul>');
     }
     buffer.writeln('</section>');
 
-    buffer.writeln('<section class="control-section">');
+    final requirements = snapshot.reviewRequirements;
+    final approvalTarget = requirements.requiredApprovals == null
+        ? '${requirements.approvalCount} approved'
+        : '${requirements.approvalCount}/${requirements.requiredApprovals} approved';
+    final successfulChecks = snapshot.gates
+        .where((gate) => gate.state == GitHubGateState.success)
+        .length;
+
+    buffer.writeln('<section class="control-section control-overview">');
     buffer.writeln(
-      '<div class="control-section-heading"><h3>Checks</h3>'
-      '<span>${snapshot.gates.length}</span></div>',
+      '<div class="control-section-heading"><h3>Review status</h3>'
+      '<span>Live</span></div><div class="control-status-group">',
     );
-    if (snapshot.gates.isEmpty) {
-      buffer.writeln(
-        '<p class="control-muted">No checks have reported for this commit.</p>',
-      );
-    } else {
-      buffer.writeln('<div class="gate-list">');
+    buffer.writeln(
+      '<div class="control-status-row"><i class="control-status-icon checks">&#10003;</i>'
+      '<span><strong>Checks</strong><em>${snapshot.gates.isEmpty ? 'None reported yet' : '$successfulChecks of ${snapshot.gates.length} passing'}</em></span>'
+      '<b>${snapshot.gates.isEmpty ? '&mdash;' : snapshot.gates.length}</b></div>',
+    );
+    if (snapshot.gates.isNotEmpty) {
+      buffer.writeln('<div class="gate-list control-detail-list">');
       for (final gate in snapshot.gates) {
         final state = gate.state.name;
         final required = gate.required == true
@@ -803,24 +823,19 @@ class ReviewPage {
     }
     if (!snapshot.gateRequirementsKnown) {
       buffer.writeln(
-        '<p class="control-footnote">Visible checks are live. Required-check rules are not exposed to this installation.</p>',
+        '<p class="control-context-note" title="Required-check rules are not exposed to this installation.">Showing checks visible to SapphireAI</p>',
       );
     }
-    buffer.writeln('</section>');
-
-    buffer.writeln('<section class="control-section">');
-    final requirements = snapshot.reviewRequirements;
-    final approvalTarget = requirements.requiredApprovals == null
-        ? '${requirements.approvalCount} approved'
-        : '${requirements.approvalCount}/${requirements.requiredApprovals} approved';
     buffer.writeln(
-      '<div class="control-section-heading"><h3>Reviews</h3><span>$approvalTarget</span></div>',
+      '<div class="control-status-row"><i class="control-status-icon reviews">&#9679;</i>'
+      '<span><strong>Reviews</strong><em>${snapshot.reviews.isEmpty && snapshot.requestedReviewers.isEmpty ? 'No activity yet' : approvalTarget}</em></span>'
+      '<b>${requirements.approvalCount}</b></div>',
     );
     final reviewedLogins = snapshot.reviews
         .map((review) => review.login.toLowerCase())
         .toSet();
-    if (snapshot.reviews.isEmpty && snapshot.requestedReviewers.isEmpty) {
-      buffer.writeln('<p class="control-muted">No review activity yet.</p>');
+    if (snapshot.reviews.isNotEmpty || snapshot.requestedReviewers.isNotEmpty) {
+      buffer.writeln('<div class="control-detail-list review-detail-list">');
     }
     for (final review in snapshot.reviews) {
       buffer.writeln(
@@ -837,19 +852,16 @@ class ReviewPage {
         '<i class="review-state-pending"></i></div>',
       );
     }
-    buffer.writeln('</section>');
-
-    buffer.writeln('<section class="control-section">');
+    if (snapshot.reviews.isNotEmpty || snapshot.requestedReviewers.isNotEmpty) {
+      buffer.writeln('</div>');
+    }
     buffer.writeln(
-      '<div class="control-section-heading"><h3>Stack</h3>'
-      '<span>${snapshot.stack.length <= 1 ? 'Single PR' : '${snapshot.stack.length} PRs'}</span></div>',
+      '<div class="control-status-row"><i class="control-status-icon stack">&#8627;</i>'
+      '<span><strong>Stack</strong><em>${snapshot.stack.length <= 1 ? 'Standalone pull request' : '${snapshot.stack.length} linked pull requests'}</em></span>'
+      '<b>${snapshot.stack.length <= 1 ? '1' : snapshot.stack.length}</b></div>',
     );
-    if (snapshot.stack.isEmpty) {
-      buffer.writeln(
-        '<p class="control-muted">This PR is not part of an open stack.</p>',
-      );
-    } else {
-      buffer.writeln('<div class="stack-list">');
+    if (snapshot.stack.length > 1) {
+      buffer.writeln('<div class="stack-list control-detail-list">');
       for (final item in snapshot.stack) {
         final current = item.relation == 'current';
         final route = reviewRoute(
@@ -877,6 +889,7 @@ class ReviewPage {
         );
       }
     }
+    buffer.writeln('</div>');
     buffer.writeln('</section>');
 
     if (_pullRequestActionNotice != null) {
@@ -896,8 +909,10 @@ class ReviewPage {
     );
     if (!snapshot.viewer.writeScopeGranted) {
       buffer.writeln(
-        '<p class="control-muted">Reconnect once to let SapphireAI submit actions as @${_escapeHtml(snapshot.viewer.login)}.</p>'
-        '<button id="connect-pr-control" class="control-primary" type="button">Reconnect GitHub</button>',
+        '<div class="control-access-copy"><span aria-hidden="true">GH</span>'
+        '<p><strong>Reconnect to review as @${_escapeHtml(snapshot.viewer.login)}</strong>'
+        '<em>Your review progress is saved. GitHub needs renewed permission only to submit actions.</em></p></div>'
+        '<button id="connect-pr-control" class="control-primary control-full" type="button">Continue with GitHub</button>',
       );
     } else if (pull.merged || pull.state != 'open') {
       buffer.writeln(

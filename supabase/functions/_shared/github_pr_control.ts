@@ -5,6 +5,21 @@ export type GateState =
   | "neutral"
   | "skipped";
 
+export type GitHubWriteAccess = "granted" | "missing" | "unknown";
+
+export function githubWriteAccess(
+  scopeHeader: string | null,
+  privateRepository: boolean,
+): GitHubWriteAccess {
+  if (scopeHeader == null || scopeHeader.trim() === "") return "unknown";
+  const scopes = new Set(
+    scopeHeader.split(",").map((scope) => scope.trim()).filter(Boolean),
+  );
+  if (scopes.has("repo")) return "granted";
+  if (!privateRepository && scopes.has("public_repo")) return "granted";
+  return "missing";
+}
+
 export type NormalizedGate = {
   name: string;
   state: GateState;

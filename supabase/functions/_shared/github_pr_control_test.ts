@@ -1,8 +1,33 @@
 import {
   buildPullRequestStack,
+  githubWriteAccess,
   latestReviews,
   normalizeGates,
 } from "./github_pr_control.ts";
+
+Deno.test("does not force reconnect without OAuth scope metadata", () => {
+  if (githubWriteAccess(null, true) !== "unknown") {
+    throw new Error("Missing scope headers must not force an OAuth loop.");
+  }
+  if (githubWriteAccess("", false) !== "unknown") {
+    throw new Error("Empty GitHub App scope headers must remain usable.");
+  }
+});
+
+Deno.test("recognizes explicit repository OAuth scopes", () => {
+  if (githubWriteAccess("read:org, repo", true) !== "granted") {
+    throw new Error("repo should grant private repository writes.");
+  }
+  if (githubWriteAccess("public_repo, read:org", false) !== "granted") {
+    throw new Error("public_repo should grant public repository writes.");
+  }
+  if (githubWriteAccess("public_repo, read:org", true) !== "missing") {
+    throw new Error("public_repo must not grant private repository writes.");
+  }
+  if (githubWriteAccess("read:org", false) !== "missing") {
+    throw new Error("An explicit non-write scope set should require consent.");
+  }
+});
 
 Deno.test("normalizes checks and statuses without duplicate contexts", () => {
   const gates = normalizeGates(

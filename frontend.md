@@ -83,6 +83,14 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
   review-state changes do not shift the layout.
 - Use native controls with clear labels, keyboard focus, and meaningful empty
   or error states. Icon-only controls require an accessible name and tooltip.
+- Operational sidebars must prioritize one summary, one scannable status group,
+  and one action area. Do not repeat the same warning in the summary, blocker
+  list, and action copy.
+- Empty checks, reviews, and stack states belong in compact status rows rather
+  than full-height sections. Expand inline detail only when live items exist.
+- Reserve red for an actual failed gate or destructive outcome. Recoverable
+  connection and permission states use neutral or amber treatment and must say
+  whether local review progress is preserved.
 - Searchable selectors must update visibly on every keystroke, rank exact and
   close matches ahead of weaker matches, expose a live result count, and let
   Enter choose the best result. A `hidden` result must not remain visible due
@@ -294,6 +302,7 @@ The response shape is:
 {
   "viewerLogin": "bharath",
   "grantedScopes": ["read:org", "repo"],
+  "oauthScopeMetadataAvailable": true,
   "installUrl": "https://github.com/apps/diffstate-reviews/installations/new",
   "accounts": [
     {
@@ -426,6 +435,16 @@ User-facing changes also require browser QA against a real PR plus desktop and
 - Supabase access-token refreshes may omit GitHub's provider token. The client
   retains that token separately from the refreshed session so authenticated
   workspace sync does not degrade into an unexpected reconnect loop.
+- OAuth scope metadata is advisory, not a session-validity signal. GitHub App
+  user access tokens legitimately return an empty `X-OAuth-Scopes` value. An
+  empty or absent scope header must be treated as unknown capability and the
+  requested GitHub operation must be allowed to determine authorization. Show
+  Reconnect GitHub only for a missing/invalid token or an explicit OAuth scope
+  set that lacks the required repository write scope.
+- Browser sessions are origin-scoped. Production, each Vercel preview host,
+  `127.0.0.1:8080`, and `127.0.0.1:8081` cannot share local storage, so the
+  first visit to each environment may require sign-in. Navigation within one
+  origin must never require another sign-in.
 - Supabase Auth owns credentials, provider identities, and sessions.
 - `public.profiles` is the app-facing user record. It stores the user id,
   GitHub login, display name, avatar URL, timestamps, `plan`, trial start/end,

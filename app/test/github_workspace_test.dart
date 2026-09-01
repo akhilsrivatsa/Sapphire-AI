@@ -6,6 +6,7 @@ void main() {
     final workspace = parseGitHubWorkspace({
       'viewerLogin': 'bharath',
       'grantedScopes': ['read:org'],
+      'oauthScopeMetadataAvailable': true,
       'installUrl': 'https://github.com/apps/sapphire/installations/new',
       'accounts': [
         {
@@ -41,6 +42,7 @@ void main() {
     });
 
     expect(workspace.viewerLogin, 'bharath');
+    expect(workspace.oauthScopeMetadataAvailable, isTrue);
     expect(workspace.accounts.single.login, 'acme');
     expect(workspace.repositories.single.slug, 'acme/api');
     expect(workspace.pullRequests.single.repositoryOwner, 'acme');
@@ -80,5 +82,21 @@ void main() {
       }),
       throwsFormatException,
     );
+  });
+
+  test('accepts GitHub App user tokens without OAuth scope metadata', () {
+    final workspace = parseGitHubWorkspace({
+      'viewerLogin': 'bharath',
+      'grantedScopes': <String>[],
+      'oauthScopeMetadataAvailable': false,
+      'installUrl': 'https://github.com/apps/sapphire/installations/new',
+      'accounts': <Object>[],
+      'repositories': <Object>[],
+      'pullRequests': <Object>[],
+      'warnings': <Object>[],
+    });
+
+    expect(workspace.oauthScopeMetadataAvailable, isFalse);
+    expect(workspace.grantedScopes, isEmpty);
   });
 }

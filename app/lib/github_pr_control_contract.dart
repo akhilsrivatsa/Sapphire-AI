@@ -111,9 +111,12 @@ class GitHubPullRequestRepository {
   });
 }
 
+enum GitHubWriteAccess { granted, missing, unknown }
+
 class GitHubPullRequestViewer {
   final String login;
   final String permission;
+  final GitHubWriteAccess writeAccess;
   final bool writeScopeGranted;
   final bool canReview;
   final bool canMerge;
@@ -122,6 +125,7 @@ class GitHubPullRequestViewer {
   const GitHubPullRequestViewer({
     required this.login,
     required this.permission,
+    required this.writeAccess,
     required this.writeScopeGranted,
     required this.canReview,
     required this.canMerge,
@@ -214,6 +218,16 @@ GitHubPullRequestSnapshot parseGitHubPullRequestSnapshot(Object? source) {
     viewer: GitHubPullRequestViewer(
       login: _string(viewer, 'login'),
       permission: _string(viewer, 'permission'),
+      writeAccess: switch (viewer['writeAccess']) {
+        'granted' => GitHubWriteAccess.granted,
+        'missing' => GitHubWriteAccess.missing,
+        'unknown' => GitHubWriteAccess.unknown,
+        null =>
+          _bool(viewer, 'writeScopeGranted')
+              ? GitHubWriteAccess.granted
+              : GitHubWriteAccess.missing,
+        _ => throw const FormatException('Invalid GitHub write access.'),
+      },
       writeScopeGranted: _bool(viewer, 'writeScopeGranted'),
       canReview: _bool(viewer, 'canReview'),
       canMerge: _bool(viewer, 'canMerge'),
