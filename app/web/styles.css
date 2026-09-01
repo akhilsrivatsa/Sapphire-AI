@@ -2599,6 +2599,58 @@ summary:focus-visible {
   cursor: pointer;
 }
 
+.explain-risk {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 6px 9px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.explain-risk-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.explain-risk-low {
+  background: var(--success-soft);
+}
+
+.explain-risk-low .explain-risk-badge {
+  background: var(--success);
+  color: #ffffff;
+}
+
+.explain-risk-medium {
+  background: var(--warning-soft);
+}
+
+.explain-risk-medium .explain-risk-badge {
+  background: var(--warning);
+  color: #ffffff;
+}
+
+.explain-risk-high {
+  background: var(--danger-soft);
+}
+
+.explain-risk-high .explain-risk-badge {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.explain-risk-reason {
+  color: var(--ink, #1c1f26);
+}
+
 .explain-text {
   margin: 0 0 8px;
   line-height: 1.55;

@@ -12,6 +12,12 @@
 // variableName in the request just adds the stateTrace field to the
 // response.
 //
+// Every response also includes a risk assessment (level + a concrete
+// reason) -- "flagging complicated/risky code paths" from BACKEND.md's
+// Phase A, folded into this same on-demand call rather than a separate
+// button/endpoint, since it's the same trigger (a reviewer asking about
+// a selected block) and the same "no unsolicited output" rule.
+//
 // Provider (Gemini or Groq) is selected by ../_shared/llm.ts, not decided
 // here -- see that file for why both exist.
 //
@@ -100,6 +106,28 @@ const EXPLAIN_SCHEMA: JsonSchema = {
         "none are especially interesting (e.g. the block has no meaningful state changes)",
       items: { type: "string" },
     },
+    risk: {
+      type: "object",
+      description:
+        "how risky/complicated this specific block is for a reviewer to reason about",
+      properties: {
+        level: {
+          type: "string",
+          enum: ["low", "medium", "high"],
+          description:
+            "high: genuine business-logic complexity, non-obvious edge cases, or meaningful state mutation. " +
+            "medium: some complexity worth a second look. low: straightforward, easy to verify by reading.",
+        },
+        reason: {
+          type: "string",
+          maxLength: 300,
+          description:
+            "a short, concrete justification -- for medium/high, name the actual non-obvious thing (a tricky " +
+            "conditional, a mutation, a subtle interaction), not vague hand-waving. For low, briefly say why it's " +
+            'straightforward rather than just restating "low".',
+        },
+      },
+    },
     stateTrace: {
       type: ["object", "null"],
       description:
@@ -170,7 +198,8 @@ Deno.serve(async (req) => {
       systemInstruction:
         "You are helping a human reviewer quickly understand one specific piece of a pull request they selected. " +
         "Be terse and concrete -- this is read on demand by someone actively reviewing code, not a report. Never " +
-        "restate what a well-named identifier already makes obvious.",
+        "restate what a well-named identifier already makes obvious. Most code is low risk -- reserve medium/high " +
+        "for genuine complexity, not routine changes; don't inflate risk to seem thorough.",
       prompt: buildPrompt(request),
       schemaName: "explain_block",
       schema: EXPLAIN_SCHEMA,

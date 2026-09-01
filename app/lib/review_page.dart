@@ -2119,6 +2119,15 @@ class ReviewPage {
       return buffer.toString();
     }
 
+    final risk = result.risk;
+    if (risk != null) {
+      buffer.writeln(
+        '<div class="explain-risk explain-risk-${risk.level.name}">'
+        '<span class="explain-risk-badge">${_riskLabel(risk.level)}</span>'
+        '<span class="explain-risk-reason">${_escapeHtml(risk.reason)}</span>'
+        '</div>',
+      );
+    }
     buffer.writeln(
       '<p class="explain-text">${_escapeHtml(result.explanation)}</p>',
     );
@@ -2157,6 +2166,12 @@ class ReviewPage {
     buffer.writeln('</div>');
     return buffer.toString();
   }
+
+  String _riskLabel(RiskLevel level) => switch (level) {
+    RiskLevel.low => 'Low risk',
+    RiskLevel.medium => 'Medium risk',
+    RiskLevel.high => 'High risk',
+  };
 
   /// Renders clickable chips for sections that plausibly relate to this
   /// one (a definition and its within-diff usages) -- clicking one jumps
