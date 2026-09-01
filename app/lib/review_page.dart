@@ -13,9 +13,11 @@ import 'auth.dart';
 import 'brand.dart';
 import 'code_classification.dart';
 import 'demo_review.dart';
+import 'diagram_view.dart';
 import 'diff.dart';
 import 'explain_block.dart';
 import 'github_pr_control.dart';
+import 'mermaid_interop.dart';
 import 'models.dart';
 import 'navigation_routes.dart';
 import 'persistence.dart';
@@ -99,6 +101,13 @@ class ReviewPage {
   /// context panel, since these are small inline panels, not a page-wide
   /// side drawer.
   final Set<String> _openExplainSectionIds = {};
+
+  /// Which sections currently have their relationship diagram open. No
+  /// loading/error state needed here, unlike explain -- the diagram is
+  /// built entirely from [Section.relatedSectionIds], already fetched
+  /// eagerly at PR load time, so opening one is a pure local render, not
+  /// a network call.
+  final Set<String> _openDiagramSectionIds = {};
 
   String? _accountError;
   TrialEntitlement? _entitlement;
@@ -678,6 +687,8 @@ class ReviewPage {
     _attachGroupToggleListeners();
     _attachAgentContextListeners();
     _attachExplainListeners();
+    _attachDiagramListeners();
+    _renderDiagrams();
     _attachFilterListeners();
     _attachReviewerAccountListeners();
     _attachPullRequestControlListeners();
@@ -1592,10 +1603,19 @@ class ReviewPage {
       );
     }
     final explainOpen = _openExplainSectionIds.contains(section.id);
-    buffer.writeln(
-      '<button class="explain-btn${explainOpen ? ' explain-btn-active' : ''}" '
-      'data-explain-section-id="${section.id}" aria-expanded="$explainOpen">Explain</button>',
-    );
+    if (_hasResolvableContent(section.filePath)) {
+      buffer.writeln(
+        '<button class="explain-btn${explainOpen ? ' explain-btn-active' : ''}" '
+        'data-explain-section-id="${section.id}" aria-expanded="$explainOpen">Explain</button>',
+      );
+    }
+    final diagramOpen = _openDiagramSectionIds.contains(section.id);
+    if (section.relatedSectionIds.isNotEmpty) {
+      buffer.writeln(
+        '<button class="diagram-btn${diagramOpen ? ' diagram-btn-active' : ''}" '
+        'data-diagram-section-id="${section.id}" aria-expanded="$diagramOpen">Diagram</button>',
+      );
+    }
     buffer.writeln('</div>');
     if (section.relatedSectionIds.isNotEmpty) {
       buffer.writeln(_renderRelatedLinks(section.relatedSectionIds));
@@ -1603,6 +1623,9 @@ class ReviewPage {
     buffer.writeln('<pre class="diff">${_renderDiffLines(diffText)}</pre>');
     if (explainOpen) {
       buffer.writeln(_renderExplainPanel(section));
+    }
+    if (diagramOpen) {
+      buffer.writeln(_renderDiagramPanel(section));
     }
     buffer.writeln('<div class="section-actions">');
     if (section.isSimple && section.status == null) {
@@ -1882,6 +1905,49 @@ class ReviewPage {
         )).toJS,
       );
     }
+  }
+
+  /// Wires the "Diagram" button toggle -- a pure local render (no
+  /// network call), so this just flips a set membership and re-renders.
+  void _attachDiagramListeners() {
+    final diagramButtons = outputElement.querySelectorAll('button.diagram-btn');
+    for (var i = 0; i < diagramButtons.length; i++) {
+      final button = diagramButtons.item(i) as web.HTMLButtonElement;
+      final sectionId = button.getAttribute('data-diagram-section-id')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          if (_openDiagramSectionIds.contains(sectionId)) {
+            _openDiagramSectionIds.remove(sectionId);
+          } else {
+            _openDiagramSectionIds.add(sectionId);
+          }
+          _render();
+        }).toJS,
+      );
+    }
+  }
+
+  /// Whether [filePath] has any chance of resolving real content --
+  /// false for a file removed in this PR (no content exists for it at
+  /// the PR's head commit, so there's nothing to explain). Checked
+  /// before showing the "Explain" button at all, rather than showing a
+  /// button that's guaranteed to fail: found live, a reviewer clicking
+  /// "Explain" on a removed file's section got a generic error with no
+  /// real network request ever happening (nothing to resolve), which
+  /// looked like a broken backend rather than what it actually was.
+  ///
+  /// Best-effort, not a guarantee either way: an unrecognized file path
+  /// (shouldn't happen, but shouldn't block the button if it does) and a
+  /// public-repo file with a raw content URL that later 404s both fall
+  /// through to the normal fetch-time error instead.
+  bool _hasResolvableContent(String filePath) {
+    for (final file in _files) {
+      if (file.path == filePath) {
+        return file.rawContent != null || file.rawContentUrl != null;
+      }
+    }
+    return true;
   }
 
   /// Fetches (or re-fetches, for a variable-trace follow-up) an
@@ -2268,6 +2334,41 @@ class ReviewPage {
     RiskLevel.medium => 'Medium risk',
     RiskLevel.high => 'High risk',
   };
+
+  /// Renders the on-demand relationship diagram for one section -- built
+  /// entirely from [Section.relatedSectionIds] (the same data "may
+  /// relate to" already shows as chips), so this is a pure local render,
+  /// not a network call. The actual Mermaid rendering happens after this
+  /// HTML lands in the DOM -- see [_renderDiagrams], called from
+  /// [_render].
+  String _renderDiagramPanel(Section section) {
+    final related = section.relatedSectionIds
+        .map((id) => _sections.firstWhere((s) => s.id == id))
+        .toList();
+    final diagram = buildRelationshipDiagram(section, related);
+    if (diagram == null) return '';
+    return '<div class="diagram-panel">'
+        '<pre class="mermaid" id="diagram-${section.id}">${_escapeHtml(diagram)}</pre>'
+        '</div>';
+  }
+
+  /// Asks Mermaid to actually render every currently-open diagram panel
+  /// -- called once after each [_render], since the `<pre class="mermaid">`
+  /// elements it targets only exist in the DOM after that HTML lands.
+  /// Best-effort: if Mermaid fails to load (e.g. offline, CDN blocked),
+  /// the panel just keeps showing the raw diagram source instead of a
+  /// rendered graphic, rather than breaking the rest of the page.
+  void _renderDiagrams() {
+    for (final sectionId in _openDiagramSectionIds) {
+      final element = outputElement.querySelector('#diagram-$sectionId');
+      if (element == null) continue;
+      unawaited(
+        renderMermaidDiagram(element).catchError((Object error) {
+          web.console.warn('SapphireAI diagram render failed: $error'.toJS);
+        }),
+      );
+    }
+  }
 
   /// Renders clickable chips for sections that plausibly relate to this
   /// one (a definition and its within-diff usages) -- clicking one jumps
