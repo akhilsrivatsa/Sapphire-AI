@@ -121,6 +121,8 @@ class ReviewPage {
   String? _pullRequestActionNotice;
   String? _pullRequestActionError;
   bool _showChangeRequestForm = false;
+  bool _showReviewerPicker = false;
+  final Set<String> _selectedReviewerLogins = {};
   bool _showMergeConfirmation = false;
   String? _selectedMergeMethod;
   GitHubStackPullRequest? _nextStackPullRequestAfterMerge;
@@ -953,6 +955,10 @@ class ReviewPage {
           ? 'Changes requested on GitHub'
           : 'Submit to GitHub';
 
+      if (snapshot.viewer.canRequestReview) {
+        buffer.writeln(_renderReviewerRequestControl(snapshot, pending));
+      }
+
       buffer.writeln('<div class="control-action-block">');
       buffer.writeln(
         '<div class="control-action-heading"><span>Your review</span>'
@@ -997,6 +1003,11 @@ class ReviewPage {
         buffer.writeln(
           '<p class="control-action-hint">Authors cannot review their own pull request.</p>',
         );
+        if (!snapshot.viewer.canRequestReview) {
+          buffer.writeln(
+            '<p class="control-action-hint">GitHub requires repository write access to request another reviewer.</p>',
+          );
+        }
       }
       if (_showChangeRequestForm) {
         buffer.writeln(
@@ -1092,6 +1103,82 @@ class ReviewPage {
     }
     final initial = login.isEmpty ? '?' : login.substring(0, 1).toUpperCase();
     return '<span class="control-avatar control-avatar-fallback">${_escapeHtml(initial)}</span>';
+  }
+
+  String _renderReviewerRequestControl(
+    GitHubPullRequestSnapshot snapshot,
+    bool pending,
+  ) {
+    final requested = snapshot.requestedReviewers
+        .map((reviewer) => reviewer.login.toLowerCase())
+        .toSet();
+    final selectedCount = _selectedReviewerLogins.length;
+    final buffer = StringBuffer()
+      ..writeln('<div class="control-action-block reviewer-request-block">')
+      ..writeln(
+        '<div class="control-action-heading"><span>Reviewers</span>'
+        '<small>${requested.isEmpty ? 'No pending requests' : '${requested.length} pending'}</small></div>',
+      );
+
+    if (!_showReviewerPicker) {
+      buffer.writeln(
+        '<div class="reviewer-request-summary"><p><strong>${requested.isEmpty ? 'Bring in another reviewer' : 'Add another reviewer'}</strong>'
+        '<em>Choose people with access to this repository.</em></p>'
+        '<button id="open-reviewer-picker" class="control-secondary" type="button" ${pending ? 'disabled' : ''}>Choose reviewers</button></div>',
+      );
+    } else {
+      buffer.writeln(
+        '<div class="reviewer-picker"><label class="reviewer-search" for="reviewer-search-input">'
+        '<span>Find a repo member</span><input id="reviewer-search-input" type="search" '
+        'autocomplete="off" placeholder="Search by GitHub username"></label>',
+      );
+      if (snapshot.assignableReviewers.isEmpty) {
+        buffer.writeln(
+          '<p class="reviewer-picker-empty">No other eligible repository members were found.</p>',
+        );
+      } else {
+        buffer.writeln(
+          '<div class="reviewer-options" role="group" aria-label="Eligible reviewers">',
+        );
+        for (final reviewer in snapshot.assignableReviewers) {
+          final normalized = reviewer.login.toLowerCase();
+          final isRequested = requested.contains(normalized);
+          final review = snapshot.reviewBy(reviewer.login);
+          final detail = isRequested
+              ? 'Review already requested'
+              : review == null
+              ? 'Repository member'
+              : '${_reviewStateLabel(review.state)} previously';
+          final isSelected = _selectedReviewerLogins.contains(normalized);
+          buffer.writeln(
+            '<label class="reviewer-option${isRequested ? ' reviewer-option-pending' : ''}" '
+            'data-reviewer-search="${_escapeHtml(normalized)}">'
+            '<input class="reviewer-candidate-input" type="checkbox" value="${_escapeHtml(reviewer.login)}" '
+            '${isRequested || isSelected ? 'checked' : ''} ${isRequested || pending ? 'disabled' : ''}>'
+            '${_reviewerAvatar(reviewer.login, reviewer.avatarUrl)}'
+            '<span><strong>${_escapeHtml(reviewer.login)}</strong><em>${_escapeHtml(detail)}</em></span>'
+            '<i aria-hidden="true">&#10003;</i></label>',
+          );
+        }
+        buffer.writeln('</div>');
+        buffer.writeln(
+          '<p id="reviewer-search-empty" class="reviewer-picker-empty" hidden>No matching repository members.</p>',
+        );
+      }
+      buffer.writeln(
+        '<div class="reviewer-picker-footer"><span id="reviewer-selection-count">$selectedCount selected</span>'
+        '<div><button id="cancel-reviewer-picker" class="control-tertiary" type="button">Cancel</button>'
+        '<button id="submit-reviewer-request" class="control-primary" type="button" '
+        '${pending || selectedCount == 0 ? 'disabled' : ''}>'
+        '${_pullRequestAction == 'request_reviewers'
+            ? 'Requesting...'
+            : selectedCount == 0
+            ? 'Request reviews'
+            : 'Request $selectedCount ${selectedCount == 1 ? 'review' : 'reviews'}'}</button></div></div></div>',
+      );
+    }
+    buffer.writeln('</div>');
+    return buffer.toString();
   }
 
   String _reviewStateLabel(String state) => switch (state) {
@@ -1190,6 +1277,24 @@ class ReviewPage {
     listen('#approve-pr', () {
       unawaited(_approvePullRequest());
     });
+    listen('#open-reviewer-picker', () {
+      _showReviewerPicker = true;
+      _showChangeRequestForm = false;
+      _showMergeConfirmation = false;
+      _selectedReviewerLogins.clear();
+      _refreshPullRequestControlSurface();
+      (outputElement.querySelector(
+        '#reviewer-search-input',
+      ) as web.HTMLInputElement?)?.focus();
+    });
+    listen('#cancel-reviewer-picker', () {
+      _showReviewerPicker = false;
+      _selectedReviewerLogins.clear();
+      _refreshPullRequestControlSurface();
+    });
+    listen('#submit-reviewer-request', () {
+      unawaited(_requestPullRequestReviewers());
+    });
     listen('#open-change-request', () {
       _showChangeRequestForm = true;
       _showMergeConfirmation = false;
@@ -1232,6 +1337,72 @@ class ReviewPage {
         }).toJS,
       );
     }
+    final reviewerInputs = outputElement.querySelectorAll(
+      '.reviewer-candidate-input',
+    );
+    final reviewerSearch = outputElement.querySelector(
+      '#reviewer-search-input',
+    ) as web.HTMLInputElement?;
+    final reviewerOptions = outputElement.querySelectorAll('.reviewer-option');
+    final reviewerSearchEmpty = outputElement.querySelector(
+      '#reviewer-search-empty',
+    ) as web.HTMLElement?;
+    void updateReviewerSelection() {
+      final submit = outputElement.querySelector(
+        '#submit-reviewer-request',
+      ) as web.HTMLButtonElement?;
+      final count = outputElement.querySelector('#reviewer-selection-count');
+      final selectedCount = _selectedReviewerLogins.length;
+      if (count != null) count.textContent = '$selectedCount selected';
+      if (submit != null) {
+        submit.disabled = selectedCount == 0;
+        submit.textContent = selectedCount == 0
+            ? 'Request reviews'
+            : 'Request $selectedCount ${selectedCount == 1 ? 'review' : 'reviews'}';
+      }
+    }
+
+    for (var index = 0; index < reviewerInputs.length; index += 1) {
+      final input = reviewerInputs.item(index) as web.HTMLInputElement;
+      input.addEventListener(
+        'change',
+        ((web.Event _) {
+          final login = input.value.toLowerCase();
+          if (input.checked && _selectedReviewerLogins.length >= 15) {
+            input.checked = false;
+            updateReviewerSelection();
+            final count = outputElement.querySelector(
+              '#reviewer-selection-count',
+            );
+            if (count != null) count.textContent = '15 selected - maximum';
+            return;
+          }
+          if (input.checked) {
+            _selectedReviewerLogins.add(login);
+          } else {
+            _selectedReviewerLogins.remove(login);
+          }
+          updateReviewerSelection();
+        }).toJS,
+      );
+    }
+    reviewerSearch?.addEventListener(
+      'input',
+      ((web.Event _) {
+        final query = reviewerSearch.value.trim().toLowerCase();
+        var matches = 0;
+        for (var index = 0; index < reviewerOptions.length; index += 1) {
+          final option = reviewerOptions.item(index) as web.HTMLElement;
+          final visible = (option.getAttribute('data-reviewer-search') ?? '')
+              .contains(query);
+          option.hidden = (!visible).toJS;
+          if (visible) matches += 1;
+        }
+        if (reviewerSearchEmpty != null) {
+          reviewerSearchEmpty.hidden = (matches != 0).toJS;
+        }
+      }).toJS,
+    );
   }
 
   Future<void> _approvePullRequest() async {
@@ -1263,6 +1434,28 @@ class ReviewPage {
         number: prNumber,
         expectedHeadSha: snapshot.pullRequest.headSha,
         message: normalized,
+      );
+    });
+  }
+
+  Future<void> _requestPullRequestReviewers() async {
+    final snapshot = _pullRequestSnapshot;
+    if (snapshot == null || _selectedReviewerLogins.isEmpty) return;
+    final logins = snapshot.assignableReviewers
+        .where(
+          (reviewer) =>
+              _selectedReviewerLogins.contains(reviewer.login.toLowerCase()),
+        )
+        .map((reviewer) => reviewer.login)
+        .toList();
+    if (logins.isEmpty) return;
+    await _runPullRequestAction('request_reviewers', () {
+      return _pullRequestControlClient.requestReviewers(
+        owner: owner,
+        repo: repo,
+        number: prNumber,
+        expectedHeadSha: snapshot.pullRequest.headSha,
+        reviewerLogins: logins,
       );
     });
   }
@@ -1316,6 +1509,10 @@ class ReviewPage {
       if (result.snapshot != null) _pullRequestSnapshot = result.snapshot;
       _pullRequestActionNotice = result.message;
       if (action == 'request_changes') _showChangeRequestForm = false;
+      if (action == 'request_reviewers') {
+        _showReviewerPicker = false;
+        _selectedReviewerLogins.clear();
+      }
       return result;
     } on GitHubPullRequestControlException catch (error) {
       _pullRequestActionError = error.message;

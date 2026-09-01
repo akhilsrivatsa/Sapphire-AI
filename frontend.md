@@ -512,6 +512,29 @@ User-facing changes also require browser QA against a real PR plus desktop and
 - Sign-in controls must show a pending state, reject duplicate clicks, render a
   recoverable error, and never leave an unhandled promise rejection.
 
+## Reviewer assignment
+
+- Reviewer selection must use GitHub's live repository collaborator directory.
+  Do not infer eligibility from the organization's full member list or from
+  cached profile data. This includes direct collaborators, outside
+  collaborators, and members whose access comes through a GitHub team.
+- GitHub is the authorization authority. The signed-in requester needs
+  repository write access, and every selected reviewer must still have access
+  when the request is submitted. The backend must revalidate both conditions;
+  hiding the picker in the frontend is not an authorization boundary.
+- Review requests must use the signed-in user's GitHub token so notifications
+  and audit history identify the human requester. The GitHub App installation
+  token may be used for the read-only collaborator directory.
+- The reviewer picker must support type-ahead filtering, multiple selection,
+  keyboard focus, pending-request visibility, prior-review context, disabled
+  submission with no selection, and a clear pending/result state.
+- Already-requested reviewers stay visible but cannot be submitted twice.
+  Reviewers who previously submitted a decision can be selected again because
+  GitHub supports re-requesting a review after new changes.
+- `github-pr-control` must return `viewer.canRequestReview`,
+  `assignableReviewers`, and `requestedReviewers`, and must return a fresh
+  snapshot after a successful request so every surface stays synchronized.
+
 ## Deployment
 
 Vercel is the current host. Production and preview deployments use separate

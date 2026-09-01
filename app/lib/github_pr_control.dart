@@ -109,6 +109,23 @@ class GitHubPullRequestControlClient {
     },
   );
 
+  Future<GitHubPullRequestActionResult> requestReviewers({
+    required String owner,
+    required String repo,
+    required int number,
+    required String expectedHeadSha,
+    required List<String> reviewerLogins,
+  }) => _action(
+    owner: owner,
+    repo: repo,
+    number: number,
+    body: {
+      'action': 'request_reviewers',
+      'expectedHeadSha': expectedHeadSha,
+      'reviewerLogins': reviewerLogins,
+    },
+  );
+
   Future<GitHubPullRequestActionResult> updateBranch({
     required String owner,
     required String repo,

@@ -11,6 +11,7 @@ import {
 } from "../_shared/github_app.ts";
 import {
   buildPullRequestStack,
+  canRequestPullRequestReview,
   canSubmitPullRequestReview,
   GitHubCheckRun,
   GitHubCommitStatus,
@@ -18,6 +19,8 @@ import {
   githubWriteAccess,
   latestReviews,
   normalizeGates,
+  normalizeRepositoryPermission,
+  normalizeReviewerCandidates,
   StackPullRequestInput,
 } from "../_shared/github_pr_control.ts";
 
@@ -47,6 +50,12 @@ type SupabaseUser = {
 };
 
 type GitHubViewer = { id: number; login: string };
+
+type GitHubCollaborator = {
+  login: string;
+  avatar_url?: string | null;
+  type?: string | null;
+};
 
 type GitHubPullRequest = StackPullRequestInput & {
   state: string;
@@ -99,6 +108,7 @@ type RequestBody = {
   body?: string;
   mergeMethod?: string;
   expectedHeadSha?: string;
+  reviewerLogins?: string[];
 };
 
 function validRepositoryPart(value: unknown): value is string {
@@ -233,7 +243,7 @@ async function repositoryPermission(
   );
   if (response.ok) {
     const data = await response.json() as { permission?: string };
-    if (data.permission) return data.permission;
+    if (data.permission) return normalizeRepositoryPermission(data.permission);
   }
   if (fallback?.admin) return "admin";
   if (fallback?.maintain) return "maintain";
@@ -277,6 +287,21 @@ async function githubJsonWithUserFallback<T>(
       throw error;
     }
     return await githubJson<T>(url, userToken);
+  }
+}
+
+async function paginatedGitHubWithUserFallback<T>(
+  url: string,
+  primaryToken: string,
+  userToken: string,
+): Promise<T[]> {
+  try {
+    return await paginatedGitHub<T>(url, primaryToken);
+  } catch (error) {
+    if (primaryToken === userToken || !(error instanceof GitHubApiError)) {
+      throw error;
+    }
+    return await paginatedGitHub<T>(url, userToken);
   }
 }
 
@@ -371,6 +396,25 @@ async function buildSnapshot(
   // allowed to reach GitHub; the operation itself remains authoritative.
   const writeScopeGranted = writeAccess !== "missing";
   const canMergePermission = ["push", "maintain", "admin"].includes(permission);
+  const canRequestReview = canRequestPullRequestReview(
+    permission,
+    writeScopeGranted,
+    pull.state,
+    pull.merged,
+  );
+  const assignableReviewers = canRequestReview
+    ? await paginatedGitHubWithUserFallback<GitHubCollaborator>(
+      `${repositoryUrl}/collaborators?affiliation=all`,
+      readToken,
+      userToken,
+    ).then((collaborators) =>
+      normalizeReviewerCandidates(
+        collaborators,
+        viewer.login,
+        pull.user.login,
+      )
+    ).catch(() => [])
+    : [];
   const blockedReasons: string[] = [];
   if (pull.merged) {
     blockedReasons.push("Pull request is already merged.");
@@ -471,6 +515,7 @@ async function buildSnapshot(
         pull.state,
         pull.merged,
       ),
+      canRequestReview,
       canMerge: blockedReasons.length === 0 && pull.mergeable === true &&
         mergeMethods.length > 0,
     },
@@ -481,6 +526,7 @@ async function buildSnapshot(
       login: reviewer.login,
       avatarUrl: reviewer.avatar_url ?? null,
     })),
+    assignableReviewers,
     reviewRequirements: {
       requiredApprovals,
       approvalCount,
@@ -533,6 +579,94 @@ async function runAction(
 
   const pullUrl =
     `https://api.github.com/repos/${owner}/${repo}/pulls/${number}`;
+  if (body.action === "request_reviewers") {
+    if (!snapshot.viewer.canRequestReview) {
+      return jsonResponse(
+        {
+          error: "review_request_not_allowed",
+          message:
+            "GitHub requires repository write access to request reviewers.",
+        },
+        403,
+      );
+    }
+    if (!Array.isArray(body.reviewerLogins)) {
+      return jsonResponse({ error: "invalid_reviewers" }, 400);
+    }
+    const candidateByLogin = new Map(
+      snapshot.assignableReviewers.map((reviewer) => [
+        reviewer.login.toLowerCase(),
+        reviewer.login,
+      ]),
+    );
+    const selected = [
+      ...new Set(
+        body.reviewerLogins.map((login) =>
+          typeof login === "string" ? login.trim().toLowerCase() : ""
+        ),
+      ),
+    ].filter(Boolean);
+    if (selected.length === 0 || selected.length > 15) {
+      return jsonResponse(
+        {
+          error: "invalid_reviewers",
+          message: "Choose between 1 and 15 eligible reviewers.",
+        },
+        400,
+      );
+    }
+    const unknown = selected.filter((login) => !candidateByLogin.has(login));
+    if (unknown.length > 0) {
+      return jsonResponse(
+        {
+          error: "reviewer_not_eligible",
+          message:
+            "One or more selected accounts no longer have repository access.",
+        },
+        422,
+      );
+    }
+    const alreadyRequested = new Set(
+      snapshot.requestedReviewers.map((reviewer) =>
+        reviewer.login.toLowerCase()
+      ),
+    );
+    const reviewers = selected
+      .filter((login) => !alreadyRequested.has(login))
+      .map((login) => candidateByLogin.get(login)!);
+    if (reviewers.length === 0) {
+      return jsonResponse(
+        {
+          error: "review_already_requested",
+          message: "Those reviewers already have a pending request.",
+        },
+        409,
+      );
+    }
+    await githubJson(
+      `${pullUrl}/requested_reviewers`,
+      userToken,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reviewers }),
+      },
+    );
+    return jsonResponse({
+      message: `Review requested from ${reviewers.length} ${
+        reviewers.length === 1 ? "person" : "people"
+      } on GitHub.`,
+      snapshot: await buildSnapshot(
+        owner,
+        repo,
+        number,
+        userToken,
+        viewer,
+        scopeHeader,
+      ),
+    });
+  }
+
   if (body.action === "review") {
     if (!snapshot.viewer.canReview) {
       return jsonResponse(

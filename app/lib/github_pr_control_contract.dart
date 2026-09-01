@@ -41,6 +41,16 @@ class GitHubRequestedReviewer {
   const GitHubRequestedReviewer({required this.login, required this.avatarUrl});
 }
 
+class GitHubAssignableReviewer {
+  final String login;
+  final String? avatarUrl;
+
+  const GitHubAssignableReviewer({
+    required this.login,
+    required this.avatarUrl,
+  });
+}
+
 class GitHubStackPullRequest {
   final int number;
   final String title;
@@ -119,6 +129,7 @@ class GitHubPullRequestViewer {
   final GitHubWriteAccess writeAccess;
   final bool writeScopeGranted;
   final bool canReview;
+  final bool canRequestReview;
   final bool canMerge;
   final bool canUpdateBranch;
 
@@ -128,6 +139,7 @@ class GitHubPullRequestViewer {
     required this.writeAccess,
     required this.writeScopeGranted,
     required this.canReview,
+    required this.canRequestReview,
     required this.canMerge,
     required this.canUpdateBranch,
   });
@@ -157,6 +169,7 @@ class GitHubPullRequestSnapshot {
   final bool gateRequirementsKnown;
   final List<GitHubPullRequestReview> reviews;
   final List<GitHubRequestedReviewer> requestedReviewers;
+  final List<GitHubAssignableReviewer> assignableReviewers;
   final GitHubReviewRequirements reviewRequirements;
   final List<GitHubStackPullRequest> stack;
   final List<String> blockedReasons;
@@ -171,6 +184,7 @@ class GitHubPullRequestSnapshot {
     required this.gateRequirementsKnown,
     required this.reviews,
     required this.requestedReviewers,
+    required this.assignableReviewers,
     required this.reviewRequirements,
     required this.stack,
     required this.blockedReasons,
@@ -261,6 +275,7 @@ GitHubPullRequestSnapshot parseGitHubPullRequestSnapshot(Object? source) {
       },
       writeScopeGranted: _bool(viewer, 'writeScopeGranted'),
       canReview: _bool(viewer, 'canReview'),
+      canRequestReview: viewer['canRequestReview'] == true,
       canMerge: _bool(viewer, 'canMerge'),
       canUpdateBranch: _bool(viewer, 'canUpdateBranch'),
     ),
@@ -294,6 +309,15 @@ GitHubPullRequestSnapshot parseGitHubPullRequestSnapshot(Object? source) {
     requestedReviewers: _list(snapshot, 'requestedReviewers').map((raw) {
       final reviewer = _map(raw, 'requested reviewer');
       return GitHubRequestedReviewer(
+        login: _string(reviewer, 'login'),
+        avatarUrl: _nullableString(reviewer, 'avatarUrl'),
+      );
+    }).toList(),
+    assignableReviewers: _optionalList(snapshot, 'assignableReviewers').map((
+      raw,
+    ) {
+      final reviewer = _map(raw, 'assignable reviewer');
+      return GitHubAssignableReviewer(
         login: _string(reviewer, 'login'),
         avatarUrl: _nullableString(reviewer, 'avatarUrl'),
       );
@@ -337,6 +361,13 @@ Map _map(Object? value, String label) {
 
 List _list(Map source, String key) {
   final value = source[key];
+  if (value is! List) throw FormatException('Invalid $key.');
+  return value;
+}
+
+List _optionalList(Map source, String key) {
+  final value = source[key];
+  if (value == null) return const [];
   if (value is! List) throw FormatException('Invalid $key.');
   return value;
 }

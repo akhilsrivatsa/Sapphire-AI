@@ -33,6 +33,7 @@ void main() {
           'writeAccess': 'unknown',
           'writeScopeGranted': true,
           'canReview': true,
+          'canRequestReview': true,
           'canMerge': true,
           'canUpdateBranch': true,
         },
@@ -56,6 +57,12 @@ void main() {
           },
         ],
         'requestedReviewers': [],
+        'assignableReviewers': [
+          {
+            'login': 'second-reviewer',
+            'avatarUrl': 'https://avatars.example.test/second-reviewer',
+          },
+        ],
         'reviewRequirements': {
           'requiredApprovals': 1,
           'approvalCount': 1,
@@ -83,6 +90,8 @@ void main() {
 
     expect(snapshot.pullRequest.number, 42);
     expect(snapshot.viewer.canMerge, isTrue);
+    expect(snapshot.viewer.canRequestReview, isTrue);
+    expect(snapshot.assignableReviewers.single.login, 'second-reviewer');
     expect(snapshot.viewer.writeAccess, GitHubWriteAccess.unknown);
     expect(snapshot.gates.single.state, GitHubGateState.success);
     expect(snapshot.reviews.single.state, 'approved');
@@ -158,6 +167,19 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test('accepts snapshots from an older reviewer contract', () {
+    final source = _minimalSnapshot();
+    final snapshotSource = source['snapshot'] as Map;
+    final viewer = snapshotSource['viewer'] as Map;
+    viewer.remove('canRequestReview');
+    snapshotSource.remove('assignableReviewers');
+
+    final snapshot = parseGitHubPullRequestSnapshot(source);
+
+    expect(snapshot.viewer.canRequestReview, isFalse);
+    expect(snapshot.assignableReviewers, isEmpty);
+  });
 }
 
 Map<String, Object> _minimalSnapshot() => {
@@ -190,6 +212,7 @@ Map<String, Object> _minimalSnapshot() => {
       'writeAccess': 'missing',
       'writeScopeGranted': false,
       'canReview': false,
+      'canRequestReview': false,
       'canMerge': false,
       'canUpdateBranch': false,
     },
@@ -197,6 +220,7 @@ Map<String, Object> _minimalSnapshot() => {
     'gateRequirementsKnown': false,
     'reviews': <Object>[],
     'requestedReviewers': <Object>[],
+    'assignableReviewers': <Object>[],
     'reviewRequirements': {
       'requiredApprovals': null,
       'approvalCount': 0,
