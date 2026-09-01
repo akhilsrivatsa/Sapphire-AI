@@ -10,6 +10,10 @@ import {
   repositoryPermissionAllowsRead,
   selectUninstalledPublicRepositories,
 } from '../_shared/github_workspace.ts';
+import {
+  type GitHubReview,
+  latestReviews,
+} from '../_shared/github_pr_control.ts';
 
 const GITHUB_APP_ID = Deno.env.get('GITHUB_APP_ID')!;
 const GITHUB_APP_PRIVATE_KEY = Deno.env.get('GITHUB_APP_PRIVATE_KEY')!;
@@ -214,19 +218,42 @@ async function fetchOpenPullRequests(
     `https://api.github.com/repos/${owner}/${repository.name}/pulls?state=open&sort=updated&direction=desc`,
     installationToken,
   );
-  return pulls.map((item) => ({
-    owner,
-    repo: repository.name,
-    repositoryPrivate: repository.private,
-    number: item.number,
-    title: item.title,
-    updatedAt: item.updated_at,
-    url: item.html_url,
-    authorLogin: item.user.login,
-    requestedReviewerLogins: (item.requested_reviewers ?? []).map(
-      (reviewer) => reviewer.login,
-    ),
-  }));
+  return await mapWithConcurrency(pulls, 6, async (item) => {
+    let reviews: ReturnType<typeof latestReviews> = [];
+    let reviewSyncComplete = true;
+    try {
+      reviews = latestReviews(
+        await paginatedGitHub<GitHubReview>(
+          `https://api.github.com/repos/${owner}/${repository.name}/pulls/${item.number}/reviews`,
+          installationToken,
+        ),
+      );
+    } catch (error) {
+      reviewSyncComplete = false;
+      console.error(
+        `Failed to load reviews for ${owner}/${repository.name}#${item.number}`,
+        error,
+      );
+    }
+    return {
+      owner,
+      repo: repository.name,
+      repositoryPrivate: repository.private,
+      number: item.number,
+      title: item.title,
+      updatedAt: item.updated_at,
+      url: item.html_url,
+      authorLogin: item.user.login,
+      requestedReviewerLogins: (item.requested_reviewers ?? []).map(
+        (reviewer) => reviewer.login,
+      ),
+      reviews: reviews.map((review) => ({
+        login: review.login,
+        state: review.state,
+      })),
+      reviewSyncComplete,
+    };
+  });
 }
 
 async function mapWithConcurrency<T, R>(

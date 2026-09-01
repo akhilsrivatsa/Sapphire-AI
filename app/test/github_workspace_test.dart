@@ -36,6 +36,8 @@ void main() {
           'updatedAt': '2026-08-30T20:00:00Z',
           'authorLogin': 'bharath',
           'requestedReviewerLogins': ['akhil'],
+          'reviews': <Object>[],
+          'reviewSyncComplete': true,
         },
       ],
       'warnings': <String>[],
@@ -48,6 +50,7 @@ void main() {
     expect(workspace.pullRequests.single.repositoryOwner, 'acme');
     expect(workspace.pullRequests.single.repositoryName, 'api');
     expect(workspace.accounts.single.hasRepositoryAccess, isTrue);
+    expect(workspace.pullRequests.single.reviewSyncComplete, isTrue);
   });
 
   test(

@@ -57,6 +57,15 @@ class PullRequestSummary {
   /// Usernames of everyone currently asked to review this PR.
   final List<String> requestedReviewerLogins;
 
+  /// Latest effective GitHub review per reviewer. Assignments and completed
+  /// reviews are separate concepts: GitHub commonly removes an assignment
+  /// after that person submits a review.
+  final List<PullRequestReviewSummary> reviews;
+
+  /// False when the feed could list the PR but could not load its reviews.
+  /// Rendering must not turn missing review data into "awaiting reviewer".
+  final bool reviewSyncComplete;
+
   PullRequestSummary({
     this.repositoryOwner,
     this.repositoryName,
@@ -65,7 +74,39 @@ class PullRequestSummary {
     required this.updatedAt,
     required this.authorLogin,
     required this.requestedReviewerLogins,
+    required this.reviews,
+    required this.reviewSyncComplete,
   });
+
+  PullRequestReviewSummary? reviewBy(String? login) {
+    if (login == null) return null;
+    final normalized = login.toLowerCase();
+    for (final review in reviews) {
+      if (review.login.toLowerCase() == normalized) return review;
+    }
+    return null;
+  }
+
+  int get approvalCount =>
+      reviews.where((review) => review.state == 'approved').length;
+
+  int get changesRequestedCount =>
+      reviews.where((review) => review.state == 'changes_requested').length;
+
+  bool needsReviewFrom(String? login) {
+    if (login == null) return false;
+    final normalized = login.toLowerCase();
+    return requestedReviewerLogins.any(
+      (reviewer) => reviewer.toLowerCase() == normalized,
+    );
+  }
+}
+
+class PullRequestReviewSummary {
+  final String login;
+  final String state;
+
+  const PullRequestReviewSummary({required this.login, required this.state});
 }
 
 /// What every code-hosting platform has to implement in order to be

@@ -1,10 +1,61 @@
 import {
   buildPullRequestStack,
+  canRequestPullRequestReview,
   canSubmitPullRequestReview,
   githubWriteAccess,
   latestReviews,
   normalizeGates,
+  normalizeRepositoryPermission,
+  normalizeReviewerCandidates,
 } from "./github_pr_control.ts";
+
+Deno.test("normalizes GitHub legacy repository permission names", () => {
+  if (normalizeRepositoryPermission("write") !== "push") {
+    throw new Error("GitHub write permission should enable writer actions.");
+  }
+  if (normalizeRepositoryPermission("read") !== "pull") {
+    throw new Error("GitHub read permission should preserve reviewer access.");
+  }
+  if (normalizeRepositoryPermission("admin") !== "admin") {
+    throw new Error("Admin permission should remain unchanged.");
+  }
+});
+
+Deno.test("only repository writers can request pull request reviews", () => {
+  if (!canRequestPullRequestReview("push", true, "open", false)) {
+    throw new Error("Expected a repository writer to request reviews.");
+  }
+  if (canRequestPullRequestReview("pull", true, "open", false)) {
+    throw new Error("Read access must not request reviews.");
+  }
+  if (canRequestPullRequestReview("admin", false, "open", false)) {
+    throw new Error("Missing user write scope must deny review requests.");
+  }
+  if (canRequestPullRequestReview("admin", true, "closed", false)) {
+    throw new Error("Closed pull requests must deny review requests.");
+  }
+});
+
+Deno.test("reviewer candidates exclude the author, requester, and bots", () => {
+  const reviewers = normalizeReviewerCandidates(
+    [
+      { login: "Author", type: "User" },
+      { login: "requester", type: "User" },
+      { login: "ci-bot", type: "Bot" },
+      { login: "Akhil", avatar_url: "https://example.test/akhil" },
+      { login: "akhil" },
+      { login: "Bharath" },
+    ],
+    "Requester",
+    "author",
+  );
+
+  if (
+    reviewers.map((reviewer) => reviewer.login).join(",") !== "akhil,Bharath"
+  ) {
+    throw new Error(`Unexpected candidates: ${JSON.stringify(reviewers)}`);
+  }
+});
 
 Deno.test("pull request authors cannot approve their own work", () => {
   const allowed = canSubmitPullRequestReview(
