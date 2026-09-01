@@ -83,6 +83,14 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
   review-state changes do not shift the layout.
 - Use native controls with clear labels, keyboard focus, and meaningful empty
   or error states. Icon-only controls require an accessible name and tooltip.
+- Operational sidebars must prioritize one summary, one scannable status group,
+  and one action area. Do not repeat the same warning in the summary, blocker
+  list, and action copy.
+- Empty checks, reviews, and stack states belong in compact status rows rather
+  than full-height sections. Expand inline detail only when live items exist.
+- Reserve red for an actual failed gate or destructive outcome. Recoverable
+  connection and permission states use neutral or amber treatment and must say
+  whether local review progress is preserved.
 - Searchable selectors must update visibly on every keystroke, rank exact and
   close matches ahead of weaker matches, expose a live result count, and let
   Enter choose the best result. A `hidden` result must not remain visible due
