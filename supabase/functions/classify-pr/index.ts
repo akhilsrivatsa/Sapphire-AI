@@ -59,8 +59,16 @@ interface FileClassification {
 // A hard cap on how much source text gets sent per file -- a PR could
 // include one huge generated or vendored file; truncating keeps that from
 // silently blowing up the request size or cost, at the price of a less
-// complete analysis for that one outlier file. Same cap explain-pr uses.
-const MAX_CHARS_PER_FILE = 20000;
+// complete analysis for that one outlier file.
+//
+// Raised from 20,000 to 100,000 on 2026-08-31 after live-testing against
+// this repo's own review_page.dart (52,326 chars): the old cap silently
+// cut off everything past roughly the file's first third, so real diff
+// chunks later in the file got no definitions at all to match against --
+// not a containment-strictness issue, a truncation one. 100,000 covers
+// files several times the size of anything currently in this repo, well
+// within Gemini's real context window.
+const MAX_CHARS_PER_FILE = 100000;
 
 // Prepends a line number to every line, 1-indexed -- feeding the model
 // numbers that are already there is what makes its reported line numbers
