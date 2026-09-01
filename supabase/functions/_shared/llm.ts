@@ -71,14 +71,22 @@ function currentProvider(): string {
 /// per provider: Gemini's free tier is stingy on *request count*
 /// (20/day) but has a large context window, so a big single file is
 /// fine; Groq's free tier is generous on request count but caps
-/// `openai/gpt-oss-20b` at 8,000 *tokens per minute* -- found live, a
-/// real 83,550-character file (~25,768 tokens) blew straight through
-/// that in one request. 20,000 characters is a conservative budget that
-/// leaves headroom for the system instruction, schema, and output
-/// tokens within an 8,000 TPM window; Gemini keeps its original
-/// generous 100,000.
+/// `openai/gpt-oss-20b` at 8,000 *tokens per minute*.
+///
+/// The Groq number has been revised down twice after real overflows,
+/// each time because chars-per-token turned out lower than the previous
+/// calibration assumed: a Dart file gave ~3.24 chars/token (the original
+/// 20,000-char budget was set from this); real JS/React source from a
+/// different repo came in at ~2.46; JSON lockfile content (now excluded
+/// entirely, see `isLockfile`) was ~2.1. 12,000 characters assumes a
+/// worse ratio than any of those (~2.0) plus real headroom for the
+/// system instruction, schema, and output tokens within the 8,000 TPM
+/// window, rather than recalibrating to the exact boundary again. Gemini
+/// keeps its original generous 100,000 -- its constraint is daily
+/// request count, not a per-request token ceiling, so this number
+/// doesn't need the same caution.
 export function maxPromptChars(): number {
-  return currentProvider() === "groq" ? 20000 : 100000;
+  return currentProvider() === "groq" ? 12000 : 100000;
 }
 
 /// Numbers every line of [content] by its real position in the file,
