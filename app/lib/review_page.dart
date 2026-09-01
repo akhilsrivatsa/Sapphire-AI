@@ -11,17 +11,15 @@ import 'agent_context_manifest.dart';
 import 'agent_context_supabase.dart';
 import 'auth.dart';
 import 'brand.dart';
-import 'code_classification.dart';
 import 'demo_review.dart';
-import 'diagram_view.dart';
 import 'diff.dart';
 import 'explain_block.dart';
 import 'github_pr_control.dart';
-import 'mermaid_interop.dart';
 import 'models.dart';
 import 'navigation_routes.dart';
 import 'persistence.dart';
 import 'reviewer_identity.dart';
+import 'selection_target.dart';
 import 'supabase_client.dart';
 import 'trial_entitlement.dart';
 import 'user_profile.dart';
@@ -69,13 +67,6 @@ class ReviewPage {
 
   AgentContextFilter _agentContextFilter = AgentContextFilter.all;
 
-  /// Which kind of code to narrow the queue to (from structural
-  /// classification -- `function` / `class` / `variable` / `branch` /
-  /// `loop`), or null for "every kind". Applies together with
-  /// [_agentContextFilter], not instead of it -- both are independent
-  /// facets of the same list.
-  String? _codeKindFilter;
-
   String? _openAgentContextSectionId;
 
   /// Every changed file in this PR -- kept around (not just a local
@@ -87,14 +78,23 @@ class ReviewPage {
   final GitHubPullRequestControlClient _pullRequestControlClient =
       const GitHubPullRequestControlClient();
 
-  /// Cached "explain this block" results, by section id -- fetched once
-  /// per section and kept for the rest of this page view (re-opening the
-  /// panel doesn't refetch). A variable-trace follow-up request replaces
-  /// the cached result for that section with one that also carries a
-  /// [ExplainBlockResult.stateTrace].
+  /// Cached "explain this block" results, keyed by a section id (the
+  /// per-section button) or a synthetic `file:start:end` key (an ad-hoc
+  /// text-selection request) -- fetched once per key and kept for the
+  /// rest of this page view (re-opening the panel doesn't refetch). A
+  /// variable-trace follow-up request replaces the cached result for
+  /// that key with one that also carries a [ExplainBlockResult.stateTrace].
   final Map<String, ExplainBlockResult> _explainResultsBySectionId = {};
   final Set<String> _explainLoadingSectionIds = {};
   final Map<String, String> _explainErrorsBySectionId = {};
+
+  /// What each explain key actually refers to -- recorded the moment a
+  /// request starts, so a later retry or variable-trace click can look
+  /// up the right file/line-range without needing to re-derive it (a
+  /// synthetic selection key has no [Section] to look it up from the
+  /// way a section id does).
+  final Map<String, ({String filePath, int startLine, int endLine})>
+  _explainTargetsByKey = {};
 
   /// Which sections currently have their "explain this block" panel open
   /// -- more than one can be open at once, unlike the single-drawer agent
@@ -102,12 +102,22 @@ class ReviewPage {
   /// side drawer.
   final Set<String> _openExplainSectionIds = {};
 
-  /// Which sections currently have their relationship diagram open. No
-  /// loading/error state needed here, unlike explain -- the diagram is
-  /// built entirely from [Section.relatedSectionIds], already fetched
-  /// eagerly at PR load time, so opening one is a pure local render, not
-  /// a network call.
-  final Set<String> _openDiagramSectionIds = {};
+  /// Whatever the reviewer currently has selected in a diff, if anything
+  /// -- kept only so the floating selection toolbar knows what to act on
+  /// when a button is clicked. Never itself triggers a re-render: the
+  /// toolbar is shown/hidden by direct DOM manipulation, not through
+  /// [_render], specifically so a live browser text selection is never
+  /// wiped out by a full-page re-render the moment it's made.
+  ({String filePath, int startLine, int endLine, String selectedText})?
+  _pendingSelection;
+
+  /// The floating toolbar shown near a text selection inside a diff --
+  /// created once (lazily, on first use) and appended directly to
+  /// `document.body`, not inside [outputElement], so it survives every
+  /// [_render] untouched instead of being destroyed and recreated with
+  /// each one.
+  web.HTMLElement? _selectionToolbarElement;
+  bool _selectionListenerAttached = false;
 
   String? _accountError;
   TrialEntitlement? _entitlement;
@@ -318,44 +328,6 @@ class ReviewPage {
     }
 
     _render();
-    unawaited(
-      _loadCodeClassification(
-        files: files,
-        chunksByFilePath: chunksByFilePath,
-        sectionIdByStableId: sectionIdByStableId,
-      ),
-    );
-  }
-
-  Future<void> _loadCodeClassification({
-    required List<ChangedFile> files,
-    required Map<String, List<DiffChunk>> chunksByFilePath,
-    required Map<String, String> sectionIdByStableId,
-  }) async {
-    try {
-      final contexts = await analyzeChangedFiles(files, chunksByFilePath);
-      if (contexts.isEmpty) return;
-      final sectionsById = {
-        for (final section in _sections) section.id: section,
-      };
-      for (final entry in contexts.entries) {
-        final sectionId = sectionIdByStableId[entry.key];
-        final section = sectionId == null ? null : sectionsById[sectionId];
-        if (section == null) continue;
-        section.codeKind = entry.value.kind;
-        section.relatedSectionIds
-          ..clear()
-          ..addAll(
-            entry.value.relatedStableIds
-                .map((stableId) => sectionIdByStableId[stableId])
-                .whereType<String>(),
-          );
-      }
-      if (_showChangeRequestForm || _showMergeConfirmation) return;
-      _renderPreservingScroll();
-    } catch (error) {
-      web.console.error('Code classification failed: $error'.toJS);
-    }
   }
 
   void _renderPreservingScroll() {
@@ -535,16 +507,13 @@ class ReviewPage {
   /// the top of the page, which is the whole point: it should always be
   /// obvious there are other files and always be one click to reach them.
   void _render() {
+    _ensureSelectionListenerAttached();
     final visibleSections = _sections
         .where(
           (section) => matchesAgentContextFilter(
             _agentContextBySectionId[section.id],
             _agentContextFilter,
           ),
-        )
-        .where(
-          (section) =>
-              _codeKindFilter == null || section.codeKind == _codeKindFilter,
         )
         .toList();
     final allFilePaths = _filePathsFor(_sections);
@@ -658,6 +627,7 @@ class ReviewPage {
         for (final section in fileSections) {
           buffer.write(_renderSection(section));
         }
+        buffer.write(_renderOpenSelectionPanelsForFile(filePath));
         buffer.writeln('</section>');
       }
 
@@ -689,8 +659,6 @@ class ReviewPage {
     _attachGroupToggleListeners();
     _attachAgentContextListeners();
     _attachExplainListeners();
-    _attachDiagramListeners();
-    _renderDiagrams();
     _attachFilterListeners();
     _attachReviewerAccountListeners();
     _attachPullRequestControlListeners();
@@ -1631,35 +1599,6 @@ class ReviewPage {
       }
       buffer.writeln('</div>');
     }
-    if (_sections.any((s) => s.codeKind != null)) {
-      buffer.writeln(
-        '<div class="context-filters" role="group" aria-label="Filter by code kind">',
-      );
-      const kindLabels = {
-        null: 'All kinds',
-        'function': 'Functions',
-        'class': 'Classes',
-        'variable': 'Variables',
-        'branch': 'Branches',
-        'loop': 'Loops',
-      };
-      for (final kind in const [
-        null,
-        'function',
-        'class',
-        'variable',
-        'branch',
-        'loop',
-      ]) {
-        final selected = kind == _codeKindFilter;
-        final label = kindLabels[kind]!;
-        buffer.writeln(
-          '<button class="context-filter${selected ? ' context-filter-active' : ''}" '
-          'data-kind-filter="${kind ?? 'all'}" aria-pressed="$selected">$label</button>',
-        );
-      }
-      buffer.writeln('</div>');
-    }
     buffer.writeln('</header>');
     return buffer.toString();
   }
@@ -1822,11 +1761,6 @@ class ReviewPage {
     if (section.isSimple) {
       buffer.writeln('<span class="simple-badge">quick</span>');
     }
-    if (section.codeKind != null) {
-      buffer.writeln(
-        '<span class="kind-badge kind-badge-${section.codeKind}">${section.codeKind}</span>',
-      );
-    }
     if (agentContext != null) {
       buffer.writeln(
         '<span class="provenance-badge provenance-${agentContext.provenance.value}">'
@@ -1852,23 +1786,14 @@ class ReviewPage {
         'data-explain-section-id="${section.id}" aria-expanded="$explainOpen">Explain</button>',
       );
     }
-    final diagramOpen = _openDiagramSectionIds.contains(section.id);
-    if (section.relatedSectionIds.isNotEmpty) {
-      buffer.writeln(
-        '<button class="diagram-btn${diagramOpen ? ' diagram-btn-active' : ''}" '
-        'data-diagram-section-id="${section.id}" aria-expanded="$diagramOpen">Diagram</button>',
-      );
-    }
     buffer.writeln('</div>');
-    if (section.relatedSectionIds.isNotEmpty) {
-      buffer.writeln(_renderRelatedLinks(section.relatedSectionIds));
-    }
-    buffer.writeln('<pre class="diff">${_renderDiffLines(diffText)}</pre>');
+    buffer.writeln(
+      '<pre class="diff" data-file="${_escapeHtml(section.filePath)}">'
+      '${_renderDiffLines(diffText, section.startLine)}'
+      '</pre>',
+    );
     if (explainOpen) {
-      buffer.writeln(_renderExplainPanel(section));
-    }
-    if (diagramOpen) {
-      buffer.writeln(_renderDiagramPanel(section));
+      buffer.writeln(_renderExplainPanel(section.id));
     }
     buffer.writeln('<div class="section-actions">');
     if (section.isSimple && section.status == null) {
@@ -2114,7 +2039,15 @@ class ReviewPage {
           if (opening) {
             _openExplainSectionIds.add(sectionId);
             if (!_explainResultsBySectionId.containsKey(sectionId)) {
-              unawaited(_fetchExplanation(sectionId));
+              final section = _sections.firstWhere((s) => s.id == sectionId);
+              unawaited(
+                _fetchExplanation(
+                  sectionId,
+                  filePath: section.filePath,
+                  startLine: section.startLine,
+                  endLine: section.endLine,
+                ),
+              );
             }
           } else {
             _openExplainSectionIds.remove(sectionId);
@@ -2127,10 +2060,21 @@ class ReviewPage {
     final retryButtons = outputElement.querySelectorAll('button.explain-retry');
     for (var i = 0; i < retryButtons.length; i++) {
       final button = retryButtons.item(i) as web.HTMLButtonElement;
-      final sectionId = button.getAttribute('data-explain-section-id')!;
+      final key = button.getAttribute('data-explain-section-id')!;
       button.addEventListener(
         'click',
-        ((web.Event _) => unawaited(_fetchExplanation(sectionId))).toJS,
+        ((web.Event _) {
+          final target = _explainTargetsByKey[key];
+          if (target == null) return;
+          unawaited(
+            _fetchExplanation(
+              key,
+              filePath: target.filePath,
+              startLine: target.startLine,
+              endLine: target.endLine,
+            ),
+          );
+        }).toJS,
       );
     }
 
@@ -2139,36 +2083,211 @@ class ReviewPage {
     );
     for (var i = 0; i < traceButtons.length; i++) {
       final button = traceButtons.item(i) as web.HTMLButtonElement;
-      final sectionId = button.getAttribute('data-explain-section-id')!;
+      final key = button.getAttribute('data-explain-section-id')!;
       final variableName = button.getAttribute('data-variable-name')!;
       button.addEventListener(
         'click',
-        ((web.Event _) => unawaited(
-          _fetchExplanation(sectionId, variableName: variableName),
-        )).toJS,
+        ((web.Event _) {
+          final target = _explainTargetsByKey[key];
+          if (target == null) return;
+          unawaited(
+            _fetchExplanation(
+              key,
+              filePath: target.filePath,
+              startLine: target.startLine,
+              endLine: target.endLine,
+              variableName: variableName,
+            ),
+          );
+        }).toJS,
       );
     }
-  }
 
-  /// Wires the "Diagram" button toggle -- a pure local render (no
-  /// network call), so this just flips a set membership and re-renders.
-  void _attachDiagramListeners() {
-    final diagramButtons = outputElement.querySelectorAll('button.diagram-btn');
-    for (var i = 0; i < diagramButtons.length; i++) {
-      final button = diagramButtons.item(i) as web.HTMLButtonElement;
-      final sectionId = button.getAttribute('data-diagram-section-id')!;
+    final closeButtons = outputElement.querySelectorAll(
+      'button.explain-panel-close',
+    );
+    for (var i = 0; i < closeButtons.length; i++) {
+      final button = closeButtons.item(i) as web.HTMLButtonElement;
+      final key = button.getAttribute('data-explain-section-id')!;
       button.addEventListener(
         'click',
         ((web.Event _) {
-          if (_openDiagramSectionIds.contains(sectionId)) {
-            _openDiagramSectionIds.remove(sectionId);
-          } else {
-            _openDiagramSectionIds.add(sectionId);
-          }
+          _openExplainSectionIds.remove(key);
           _render();
         }).toJS,
       );
     }
+  }
+
+  /// Attaches the one listener that detects a text selection inside a
+  /// diff -- attached exactly once (guarded by [_selectionListenerAttached]),
+  /// not on every [_render], since [outputElement] itself is never
+  /// replaced (only its innerHTML), so a listener on it survives every
+  /// re-render without needing to be reattached.
+  void _ensureSelectionListenerAttached() {
+    if (_selectionListenerAttached) return;
+    _selectionListenerAttached = true;
+    outputElement.addEventListener(
+      'mouseup',
+      ((web.Event _) => _handleSelectionChange()).toJS,
+    );
+  }
+
+  /// Reads the browser's current text selection and, if it's entirely
+  /// within one file's diff and spans at least one real (non-removed)
+  /// line, shows the floating selection toolbar positioned near it.
+  /// Otherwise hides the toolbar. Never calls [_render] -- doing so
+  /// would destroy the DOM nodes the live selection is anchored to,
+  /// wiping out the very selection this is reacting to.
+  void _handleSelectionChange() {
+    final selection = web.window.getSelection();
+    if (selection == null || selection.isCollapsed || selection.rangeCount == 0) {
+      _hideSelectionToolbar();
+      return;
+    }
+    final selectedText = selection.toString().trim();
+    if (selectedText.isEmpty) {
+      _hideSelectionToolbar();
+      return;
+    }
+
+    final range = selection.getRangeAt(0);
+    final startFile = _filePathFromNode(range.startContainer);
+    final endFile = _filePathFromNode(range.endContainer);
+    final lineA = _lineNumberFromNode(range.startContainer);
+    final lineB = _lineNumberFromNode(range.endContainer);
+    if (startFile == null || startFile != endFile || lineA == null || lineB == null) {
+      _hideSelectionToolbar();
+      return;
+    }
+
+    _pendingSelection = (
+      filePath: startFile,
+      startLine: lineA < lineB ? lineA : lineB,
+      endLine: lineA < lineB ? lineB : lineA,
+      selectedText: selectedText,
+    );
+    _showSelectionToolbar(
+      range.getBoundingClientRect(),
+      isIdentifier: looksLikeIdentifier(selectedText),
+    );
+  }
+
+  /// A selection endpoint from the Selection API can be a text node (most
+  /// common) or an element -- this normalizes either to the element to
+  /// start walking up from. `nodeType == ELEMENT_NODE` is the real DOM
+  /// way to tell them apart; a Dart `is` check between raw JS interop
+  /// types like [web.Node] and [web.Element] doesn't reliably distinguish
+  /// them the way a normal Dart type check would.
+  web.Element? _startingElementFor(web.Node? node) {
+    if (node == null) return null;
+    return node.nodeType == web.Node.ELEMENT_NODE
+        ? node as web.Element
+        : node.parentElement;
+  }
+
+  /// Walks up from [node] to the nearest ancestor carrying a real
+  /// `data-line` -- a removed diff line has none (it doesn't exist in
+  /// the current file), so a selection touching only removed lines
+  /// correctly resolves to null here.
+  int? _lineNumberFromNode(web.Node? node) {
+    web.Element? element = _startingElementFor(node);
+    while (element != null) {
+      final raw = element.getAttribute('data-line');
+      if (raw != null) return int.tryParse(raw);
+      element = element.parentElement;
+    }
+    return null;
+  }
+
+  /// Walks up from [node] to the nearest ancestor carrying `data-file`
+  /// -- set once per diff block in [_renderSection].
+  String? _filePathFromNode(web.Node? node) {
+    web.Element? element = _startingElementFor(node);
+    while (element != null) {
+      final raw = element.getAttribute('data-file');
+      if (raw != null) return raw;
+      element = element.parentElement;
+    }
+    return null;
+  }
+
+  /// Creates the floating selection toolbar the first time it's needed
+  /// and appends it directly to `document.body` -- not inside
+  /// [outputElement], so it's never destroyed by a full-page [_render].
+  /// Its two buttons' click listeners are attached here, once, for the
+  /// same reason.
+  void _ensureSelectionToolbar() {
+    if (_selectionToolbarElement != null) return;
+    final toolbar = web.document.createElement('div') as web.HTMLDivElement;
+    toolbar.className = 'selection-toolbar';
+    _setHtml(
+      toolbar,
+      '<button class="selection-toolbar-btn" data-selection-action="explain">Explain</button>'
+      '<button class="selection-toolbar-btn selection-toolbar-trace" data-selection-action="trace">Track state changes</button>',
+    );
+    web.document.body?.appendChild(toolbar);
+
+    final explainBtn =
+        toolbar.querySelector('[data-selection-action="explain"]')
+            as web.HTMLButtonElement;
+    final traceBtn =
+        toolbar.querySelector('[data-selection-action="trace"]')
+            as web.HTMLButtonElement;
+    explainBtn.addEventListener(
+      'click',
+      ((web.Event _) => _actOnSelection()).toJS,
+    );
+    traceBtn.addEventListener(
+      'click',
+      ((web.Event _) => _actOnSelection(asTrace: true)).toJS,
+    );
+
+    _selectionToolbarElement = toolbar;
+  }
+
+  void _showSelectionToolbar(web.DOMRect rect, {required bool isIdentifier}) {
+    _ensureSelectionToolbar();
+    final toolbar = _selectionToolbarElement!;
+    final traceBtn = toolbar.querySelector('.selection-toolbar-trace');
+    if (traceBtn != null) {
+      (traceBtn as web.HTMLElement).style.display = isIdentifier
+          ? 'inline-flex'
+          : 'none';
+    }
+    toolbar.style
+      ..display = 'flex'
+      ..left = '${rect.left}px'
+      ..top = '${rect.bottom + 6}px';
+  }
+
+  void _hideSelectionToolbar() {
+    _pendingSelection = null;
+    _selectionToolbarElement?.style.display = 'none';
+  }
+
+  /// Runs whatever the reviewer just clicked in the selection toolbar --
+  /// "Explain" if [asTrace] is false, "Track state changes" (explain
+  /// plus a variable-state trace for the selected text) if true. Clears
+  /// the browser's visual selection since it's now been acted on.
+  void _actOnSelection({bool asTrace = false}) {
+    final pending = _pendingSelection;
+    if (pending == null) return;
+    _hideSelectionToolbar();
+    web.window.getSelection()?.removeAllRanges();
+
+    final key = _selectionKey(pending.filePath, pending.startLine, pending.endLine);
+    _openExplainSectionIds.add(key);
+    unawaited(
+      _fetchExplanation(
+        key,
+        filePath: pending.filePath,
+        startLine: pending.startLine,
+        endLine: pending.endLine,
+        variableName: asTrace ? pending.selectedText : null,
+      ),
+    );
+    _render();
   }
 
   /// Whether [filePath] has any chance of resolving real content --
@@ -2194,21 +2313,33 @@ class ReviewPage {
   }
 
   /// Fetches (or re-fetches, for a variable-trace follow-up) an
-  /// explanation for one section. Resolves that section's file content
-  /// lazily -- only when a reviewer actually asks, never up front for
-  /// every file, per this feature's on-demand-only rule.
+  /// explanation. Not tied to a pre-existing [Section] -- [key] is
+  /// whatever the caller wants to store the result under (a section id
+  /// for the per-section "Explain" button, or a synthetic
+  /// `file:start:end` key for an ad-hoc text-selection request), and
+  /// [filePath]/[startLine]/[endLine] name exactly what to explain.
+  /// Resolves that file's content lazily -- only when a reviewer
+  /// actually asks, never up front for every file, per this feature's
+  /// on-demand-only rule.
   Future<void> _fetchExplanation(
-    String sectionId, {
+    String key, {
+    required String filePath,
+    required int startLine,
+    required int endLine,
     String? variableName,
   }) async {
-    final section = _sections.firstWhere((s) => s.id == sectionId);
-    _explainLoadingSectionIds.add(sectionId);
-    _explainErrorsBySectionId.remove(sectionId);
-    _render();
+    _explainTargetsByKey[key] = (
+      filePath: filePath,
+      startLine: startLine,
+      endLine: endLine,
+    );
+    _explainLoadingSectionIds.add(key);
+    _explainErrorsBySectionId.remove(key);
+    _renderPreservingScroll();
 
     try {
       final file = _files.firstWhere(
-        (f) => f.path == section.filePath,
+        (f) => f.path == filePath,
         orElse: () => throw StateError('file not found'),
       );
       final content = await resolveRawContent(file);
@@ -2218,21 +2349,21 @@ class ReviewPage {
         );
       }
       final result = await _explainBlockClient.explain(
-        filePath: section.filePath,
+        filePath: filePath,
         content: content,
-        startLine: section.startLine,
-        endLine: section.endLine,
+        startLine: startLine,
+        endLine: endLine,
         variableName: variableName,
       );
-      _explainResultsBySectionId[sectionId] = result;
+      _explainResultsBySectionId[key] = result;
     } on ExplainBlockUnavailable catch (e) {
-      _explainErrorsBySectionId[sectionId] = e.message;
+      _explainErrorsBySectionId[key] = e.message;
     } catch (_) {
-      _explainErrorsBySectionId[sectionId] =
+      _explainErrorsBySectionId[key] =
           'Could not get an explanation right now.';
     } finally {
-      _explainLoadingSectionIds.remove(sectionId);
-      _render();
+      _explainLoadingSectionIds.remove(key);
+      _renderPreservingScroll();
     }
   }
 
@@ -2254,21 +2385,6 @@ class ReviewPage {
       );
     }
 
-    final kindFilterButtons = outputElement.querySelectorAll(
-      'button[data-kind-filter]',
-    );
-    for (var i = 0; i < kindFilterButtons.length; i++) {
-      final button = kindFilterButtons.item(i) as web.HTMLButtonElement;
-      final kindValue = button.getAttribute('data-kind-filter')!;
-      button.addEventListener(
-        'click',
-        ((web.Event _) {
-          _codeKindFilter = kindValue == 'all' ? null : kindValue;
-          _closeOpenDrawerIfNowFiltered();
-          _render();
-        }).toJS,
-      );
-    }
   }
 
   /// Closes the open agent-context drawer if the section it belongs to
@@ -2277,11 +2393,11 @@ class ReviewPage {
   void _closeOpenDrawerIfNowFiltered() {
     final openSectionId = _openAgentContextSectionId;
     if (openSectionId == null) return;
-    final openSection = _sections.firstWhere((s) => s.id == openSectionId);
     final openContext = _agentContextBySectionId[openSectionId];
-    final stillMatches =
-        matchesAgentContextFilter(openContext, _agentContextFilter) &&
-        (_codeKindFilter == null || openSection.codeKind == _codeKindFilter);
+    final stillMatches = matchesAgentContextFilter(
+      openContext,
+      _agentContextFilter,
+    );
     if (!stillMatches) {
       _openAgentContextSectionId = null;
     }
@@ -2459,48 +2575,109 @@ class ReviewPage {
   /// latter reads as a stack of stripes with visible seams between them,
   /// rather than one contiguous highlighted region, when several
   /// added/removed lines are next to each other.
-  String _renderDiffLines(String diffText) {
+  /// Renders diff text with every real (non-removed) line wrapped in its
+  /// own element carrying the line number it actually has in the file's
+  /// current (head) version -- [startLine] is this chunk's first line
+  /// number, exactly as GitHub's own hunk header reports it (see
+  /// `diff.dart`, which reads the same `@@ ... +c,d @@` value). This is
+  /// what lets a reviewer's raw text selection inside this element get
+  /// mapped back to real line numbers (see `_attachSelectionListener`),
+  /// the same numbers `explain-block` already expects.
+  ///
+  /// A removed line has no line number in the current file -- it's still
+  /// shown, just without a `data-line`, so a selection touching only
+  /// removed lines has nothing to anchor an on-demand action to.
+  String _renderDiffLines(String diffText, int startLine) {
+    final lines = diffText.split('\n');
     final buffer = StringBuffer();
     String? currentClass;
-    final currentGroup = <String>[];
+    final currentEntries = <String>[];
+    var lineNumber = startLine;
 
     void flushGroup() {
-      if (currentClass == null || currentGroup.isEmpty) return;
+      if (currentClass == null || currentEntries.isEmpty) return;
       buffer.write('<div class="$currentClass">');
-      buffer.write(currentGroup.map(_escapeHtml).join('\n'));
+      buffer.write(currentEntries.join('\n'));
       buffer.write('</div>');
     }
 
-    for (final line in diffText.split('\n')) {
-      final cssClass = line.startsWith('+')
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final isHeaderLine = i == 0; // the "@@ ... @@" line itself
+      final cssClass = isHeaderLine
+          ? 'diff-header'
+          : line.startsWith('+')
           ? 'diff-added'
           : line.startsWith('-')
           ? 'diff-removed'
-          : line.startsWith('@@')
-          ? 'diff-header'
           : 'diff-context';
 
       if (cssClass != currentClass) {
         flushGroup();
         currentClass = cssClass;
-        currentGroup.clear();
+        currentEntries.clear();
       }
-      currentGroup.add(line);
+
+      if (isHeaderLine || cssClass == 'diff-removed') {
+        currentEntries.add(
+          '<span class="diff-line">${_escapeHtml(line)}</span>',
+        );
+        continue;
+      }
+      currentEntries.add(
+        '<span class="diff-line" data-line="$lineNumber">${_escapeHtml(line)}</span>',
+      );
+      lineNumber++;
     }
     flushGroup();
 
     return buffer.toString();
   }
 
-  /// Renders the on-demand "explain this block" panel for one section --
-  /// a loading state while the request is in flight, an error with a
-  /// retry action if it failed, or the explanation plus (once loaded)
-  /// clickable variable chips that fetch a concrete state trace for
-  /// whichever one the reviewer asks about.
-  String _renderExplainPanel(Section section) {
-    final buffer = StringBuffer('<div class="explain-panel">');
+  /// A stable key for an ad-hoc text-selection explain request, distinct
+  /// from a real [Section.id] by its `sel:` prefix -- lets rendering and
+  /// click handlers tell the two kinds of key apart without needing a
+  /// separate parallel set of state for selections.
+  String _selectionKey(String filePath, int startLine, int endLine) =>
+      'sel:$filePath|$startLine|$endLine';
 
-    if (_explainLoadingSectionIds.contains(section.id)) {
+  /// Renders every currently-open selection-based explain panel that
+  /// belongs to [filePath] -- placed at the end of that file's block, so
+  /// each one appears near the relevant diff without needing exact
+  /// pixel-level positioning against wherever the original selection was.
+  String _renderOpenSelectionPanelsForFile(String filePath) {
+    final buffer = StringBuffer();
+    for (final key in _openExplainSectionIds) {
+      if (!key.startsWith('sel:')) continue;
+      final target = _explainTargetsByKey[key];
+      if (target == null || target.filePath != filePath) continue;
+      final label = target.startLine == target.endLine
+          ? '${_basename(filePath)}:${target.startLine}'
+          : '${_basename(filePath)}:${target.startLine}-${target.endLine}';
+      buffer.write(_renderExplainPanel(key, headerLabel: label));
+    }
+    return buffer.toString();
+  }
+
+  /// Renders the on-demand "explain this block" panel for one [key] -- a
+  /// loading state while the request is in flight, an error with a retry
+  /// action if it failed, or the explanation plus (once loaded)
+  /// clickable variable chips that fetch a concrete state trace for
+  /// whichever one the reviewer asks about. [headerLabel], when given
+  /// (the ad-hoc text-selection case), names what's being explained
+  /// (e.g. "checkout.dart:42-48") -- the per-section button doesn't need
+  /// this, since the section itself is already visually anchored where
+  /// this panel appears.
+  String _renderExplainPanel(String key, {String? headerLabel}) {
+    final buffer = StringBuffer('<div class="explain-panel">');
+    if (headerLabel != null) {
+      buffer.writeln('<div class="explain-panel-header">'
+          '<span>${_escapeHtml(headerLabel)}</span>'
+          '<button class="explain-panel-close" data-explain-section-id="$key">&times;</button>'
+          '</div>');
+    }
+
+    if (_explainLoadingSectionIds.contains(key)) {
       buffer.writeln(
         '<div class="explain-loading"><span class="spinner-small"></span>Explaining…</div>',
       );
@@ -2508,17 +2685,17 @@ class ReviewPage {
       return buffer.toString();
     }
 
-    final error = _explainErrorsBySectionId[section.id];
+    final error = _explainErrorsBySectionId[key];
     if (error != null) {
       buffer.writeln(
         '<p class="explain-error">${_escapeHtml(error)} '
-        '<button class="explain-retry" data-explain-section-id="${section.id}">Try again</button></p>',
+        '<button class="explain-retry" data-explain-section-id="$key">Try again</button></p>',
       );
       buffer.writeln('</div>');
       return buffer.toString();
     }
 
-    final result = _explainResultsBySectionId[section.id];
+    final result = _explainResultsBySectionId[key];
     if (result == null) {
       buffer.writeln('</div>');
       return buffer.toString();
@@ -2544,7 +2721,7 @@ class ReviewPage {
         final active = result.stateTrace?.variableName == variable;
         buffer.writeln(
           '<button class="explain-trace-btn${active ? ' explain-trace-btn-active' : ''}" '
-          'data-explain-section-id="${section.id}" data-variable-name="${_escapeHtml(variable)}">'
+          'data-explain-section-id="$key" data-variable-name="${_escapeHtml(variable)}">'
           '${_escapeHtml(variable)}</button>',
         );
       }
@@ -2577,60 +2754,6 @@ class ReviewPage {
     RiskLevel.medium => 'Medium risk',
     RiskLevel.high => 'High risk',
   };
-
-  /// Renders the on-demand relationship diagram for one section -- built
-  /// entirely from [Section.relatedSectionIds] (the same data "may
-  /// relate to" already shows as chips), so this is a pure local render,
-  /// not a network call. The actual Mermaid rendering happens after this
-  /// HTML lands in the DOM -- see [_renderDiagrams], called from
-  /// [_render].
-  String _renderDiagramPanel(Section section) {
-    final related = section.relatedSectionIds
-        .map((id) => _sections.firstWhere((s) => s.id == id))
-        .toList();
-    final diagram = buildRelationshipDiagram(section, related);
-    if (diagram == null) return '';
-    return '<div class="diagram-panel">'
-        '<pre class="mermaid" id="diagram-${section.id}">${_escapeHtml(diagram)}</pre>'
-        '</div>';
-  }
-
-  /// Asks Mermaid to actually render every currently-open diagram panel
-  /// -- called once after each [_render], since the `<pre class="mermaid">`
-  /// elements it targets only exist in the DOM after that HTML lands.
-  /// Best-effort: if Mermaid fails to load (e.g. offline, CDN blocked),
-  /// the panel just keeps showing the raw diagram source instead of a
-  /// rendered graphic, rather than breaking the rest of the page.
-  void _renderDiagrams() {
-    for (final sectionId in _openDiagramSectionIds) {
-      final element = outputElement.querySelector('#diagram-$sectionId');
-      if (element == null) continue;
-      unawaited(
-        renderMermaidDiagram(element).catchError((Object error) {
-          web.console.warn('SapphireAI diagram render failed: $error'.toJS);
-        }),
-      );
-    }
-  }
-
-  /// Renders clickable chips for sections that plausibly relate to this
-  /// one (a definition and its within-diff usages) -- clicking one jumps
-  /// straight to it, using the section-level anchor ids set in
-  /// [_renderSection]. A guess to help pick review order, not a
-  /// guarantee, so it's labeled "may relate to" rather than stated
-  /// flatly.
-  String _renderRelatedLinks(Set<String> relatedSectionIds) {
-    final buffer = StringBuffer();
-    buffer.writeln('<div class="related-links">May relate to: ');
-    for (final relatedId in relatedSectionIds) {
-      final related = _sections.firstWhere((s) => s.id == relatedId);
-      buffer.writeln(
-        '<a href="#section-$relatedId" class="related-chip">${_escapeHtml(_basename(related.filePath))}</a>',
-      );
-    }
-    buffer.writeln('</div>');
-    return buffer.toString();
-  }
 
   /// The last path segment of a file path, e.g. "review_page.dart" for
   /// "lib/review_page.dart" -- used to keep related-section chips short.
