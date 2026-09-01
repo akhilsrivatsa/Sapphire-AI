@@ -1337,7 +1337,6 @@ a.gate-item:hover {
 }
 
 .review-action-row,
-.merge-action-row,
 .action-confirmation > div {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1387,9 +1386,19 @@ a.gate-item:hover {
   background: #21884c;
 }
 
+.control-approve:hover:not(:disabled) {
+  border-color: #125d33;
+  background: #19743f;
+}
+
 .control-merge {
   border-color: #0f5eaa;
   background: #126fca;
+}
+
+.control-merge:hover:not(:disabled) {
+  border-color: #0b559b;
+  background: #0d62b5;
 }
 
 .control-secondary,
@@ -1417,17 +1426,192 @@ a.gate-item:hover {
   text-decoration: none;
 }
 
-.merge-action-row {
-  grid-template-columns: minmax(0, 1fr) auto;
+.control-action-block {
+  padding: 2px 0 13px;
+}
+
+.control-action-block + .control-action-block {
+  margin-top: 3px;
+  padding-top: 14px;
+  border-top: 1px solid #e2e7e3;
+}
+
+.control-action-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.control-action-heading span {
+  color: #263129;
+  font-size: 9.5px;
+  font-weight: 760;
+}
+
+.control-action-heading small {
+  overflow: hidden;
+  color: #89938c;
+  font-size: 7.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.control-action-hint {
+  margin: 8px 1px 0;
+  color: #7b867e;
+  font-size: 7.8px;
+  line-height: 1.45;
+}
+
+.merge-method-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: 3px;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid #d5dcd7;
+  border-radius: 7px;
+  background: #f1f4f2;
+}
+
+.merge-method-picker legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.merge-method-picker label {
+  min-width: 0;
+  cursor: pointer;
+}
+
+.merge-method-input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.merge-method-picker span {
+  display: grid;
+  min-height: 30px;
+  padding: 0 6px;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: #657169;
+  font-size: 8px;
+  font-weight: 720;
+  text-align: center;
+}
+
+.merge-method-input:checked + span {
+  border-color: #c2d6e9;
+  background: #ffffff;
+  color: #0f5eaa;
+  box-shadow: 0 1px 3px rgb(36 54 42 / 10%);
+}
+
+.merge-method-input:focus-visible + span {
+  outline: 2px solid #1683e5;
+  outline-offset: 1px;
+}
+
+.merge-method-input:disabled + span {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.control-merge-submit {
+  min-height: 39px;
   margin-top: 8px;
 }
 
-.merge-action-row select {
+.control-merge-hint {
+  text-align: center;
+}
+
+.stack-merge-guide,
+.stack-continue {
+  display: grid;
+  grid-template-columns: 7px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  margin-top: 9px;
+  padding: 10px;
+  border: 1px solid #cfe0ee;
+  border-radius: 6px;
+  background: #f4f9fd;
+}
+
+.stack-guide-line {
+  width: 3px;
+  height: 32px;
+  border-radius: 2px;
+  background: #1683e5;
+}
+
+.stack-merge-guide p,
+.stack-merge-guide strong,
+.stack-merge-guide em,
+.stack-continue p,
+.stack-continue strong,
+.stack-continue em {
+  display: block;
   min-width: 0;
-  padding: 0 26px 0 9px;
-  border: 1px solid #c9d1cb;
-  background: #ffffff;
-  color: #38443c;
+  margin: 0;
+}
+
+.stack-merge-guide strong,
+.stack-continue strong {
+  color: #25342a;
+  font-size: 8.5px;
+}
+
+.stack-merge-guide em,
+.stack-continue em {
+  margin-top: 2px;
+  color: #718078;
+  font-size: 7.4px;
+  font-style: normal;
+  line-height: 1.35;
+}
+
+.stack-merge-guide a,
+.stack-continue a {
+  color: #0d68ba;
+  font-size: 8px;
+  font-weight: 750;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.stack-merge-guide a:hover,
+.stack-continue a:hover {
+  text-decoration: underline;
+}
+
+.stack-continue {
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  margin: 0 0 9px;
+  border-color: #c3e1ce;
+  background: #f1faf4;
+}
+
+.stack-continue-mark {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 50%;
+  background: #21884c;
+  color: #ffffff;
+  font-size: 10px;
 }
 
 .action-confirmation {

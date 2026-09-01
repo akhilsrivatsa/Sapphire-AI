@@ -86,6 +86,14 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
 - Operational sidebars must prioritize one summary, one scannable status group,
   and one action area. Do not repeat the same warning in the summary, blocker
   list, and action copy.
+- PR actions must separate the review decision from the merge decision. Show
+  repository-supported merge methods as a keyboard-accessible segmented
+  control, keep unavailable merge actions visible with a concise blocker, and
+  require confirmation against the current head SHA before submission.
+- Stacked PR workflows are bottom-up. When a downstack PR remains open, replace
+  the current merge command with a direct route to the lowest open layer. After
+  a successful merge, offer the next upstack PR without automatically moving
+  the reviewer away from the completed review.
 - Empty checks, reviews, and stack states belong in compact status rows rather
   than full-height sections. Expand inline detail only when live items exist.
 - Reserve red for an actual failed gate or destructive outcome. Recoverable
@@ -285,6 +293,10 @@ receive `409 head_changed` and refresh instead of acting on a newer revision.
 Approvals, change requests, branch updates, and merges require an explicit
 human click; merge additionally requires an inline confirmation. Successful
 mutations update or invalidate the 15-second snapshot cache immediately.
+Approval responses include a fresh snapshot so a newly satisfied approval gate
+enables merge in place. Each stack layer uses the repository's allowed squash,
+merge-commit, or rebase method; SapphireAI guides branch-derived stacks from the
+lowest open PR upward and never submits an unverified batch merge.
 
 ### Authenticated workspace
 

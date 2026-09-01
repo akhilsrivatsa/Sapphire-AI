@@ -87,6 +87,22 @@ void main() {
     expect(snapshot.gates.single.state, GitHubGateState.success);
     expect(snapshot.reviews.single.state, 'approved');
     expect(snapshot.stack.single.relation, 'current');
+    expect(snapshot.nextDownstackPullRequest, isNull);
+    expect(snapshot.nextUpstackPullRequest, isNull);
+  });
+
+  test('identifies the next pull requests in a stack merge sequence', () {
+    final source = _minimalSnapshot();
+    (source['snapshot'] as Map)['stack'] = [
+      _stackItem(number: 10, relation: 'downstack', depth: -1),
+      _stackItem(number: 11, relation: 'current', depth: 0),
+      _stackItem(number: 12, relation: 'upstack', depth: 1),
+    ];
+
+    final snapshot = parseGitHubPullRequestSnapshot(source);
+
+    expect(snapshot.nextDownstackPullRequest?.number, 10);
+    expect(snapshot.nextUpstackPullRequest?.number, 12);
   });
 
   test('rejects unknown gate states', () {
@@ -156,4 +172,19 @@ Map<String, Object> _minimalSnapshot() => {
     'installUrl': 'https://example.test/install',
     'fetchedAt': '2026-08-31T10:01:00Z',
   },
+};
+
+Map<String, Object> _stackItem({
+  required int number,
+  required String relation,
+  required int depth,
+}) => {
+  'number': number,
+  'title': 'PR $number',
+  'draft': false,
+  'url': 'https://example.test/pr/$number',
+  'headRef': 'feature-$number',
+  'baseRef': number == 10 ? 'main' : 'feature-${number - 1}',
+  'relation': relation,
+  'depth': depth,
 };
