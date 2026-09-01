@@ -11,6 +11,7 @@ import {
 } from "../_shared/github_app.ts";
 import {
   buildPullRequestStack,
+  canSubmitPullRequestReview,
   GitHubCheckRun,
   GitHubCommitStatus,
   GitHubReview,
@@ -369,7 +370,6 @@ async function buildSnapshot(
   // scopes, so their X-OAuth-Scopes header is empty. Unknown capability is
   // allowed to reach GitHub; the operation itself remains authoritative.
   const writeScopeGranted = writeAccess !== "missing";
-  const canReviewPermission = permission !== "none";
   const canMergePermission = ["push", "maintain", "admin"].includes(permission);
   const blockedReasons: string[] = [];
   if (pull.merged) {
@@ -463,9 +463,14 @@ async function buildSnapshot(
       writeScopeGranted,
       canUpdateBranch: writeScopeGranted && canMergePermission &&
         pull.state === "open" && !pull.merged,
-      canReview: writeScopeGranted && canReviewPermission &&
-        pull.state === "open" && !pull.merged &&
-        viewer.login.toLowerCase() !== pull.user.login.toLowerCase(),
+      canReview: canSubmitPullRequestReview(
+        viewer.login,
+        pull.user.login,
+        permission,
+        writeScopeGranted,
+        pull.state,
+        pull.merged,
+      ),
       canMerge: blockedReasons.length === 0 && pull.mergeable === true &&
         mergeMethods.length > 0,
     },

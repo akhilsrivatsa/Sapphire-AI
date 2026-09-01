@@ -114,6 +114,7 @@ class ReviewPage {
   bool _showChangeRequestForm = false;
   bool _showMergeConfirmation = false;
   String? _selectedMergeMethod;
+  GitHubStackPullRequest? _nextStackPullRequestAfterMerge;
 
   ReviewPage({
     required this.owner,
@@ -864,15 +865,7 @@ class ReviewPage {
       buffer.writeln('<div class="stack-list control-detail-list">');
       for (final item in snapshot.stack) {
         final current = item.relation == 'current';
-        final route = reviewRoute(
-          current: Uri.base,
-          owner: owner,
-          repo: repo,
-          prNumber: item.number,
-          previewMode: !persistReviewState,
-          returnScope: Uri.base.queryParameters['return_scope'],
-          returnOwner: Uri.base.queryParameters['return_owner'],
-        );
+        final route = _stackPullRequestRoute(item.number);
         buffer.writeln(
           '<a class="stack-item${current ? ' stack-item-current' : ''}" '
           'href="${_escapeHtml(route.toString())}"><i></i><span>'
@@ -915,11 +908,30 @@ class ReviewPage {
         '<button id="connect-pr-control" class="control-primary control-full" type="button">Continue with GitHub</button>',
       );
     } else if (pull.merged || pull.state != 'open') {
+      final nextPullRequest = _nextStackPullRequestAfterMerge;
+      if (pull.merged && nextPullRequest != null) {
+        final nextRoute = _stackPullRequestRoute(nextPullRequest.number);
+        buffer.writeln(
+          '<div class="stack-continue"><span class="stack-continue-mark" aria-hidden="true">&#10003;</span>'
+          '<p><strong>#${pull.number} merged</strong><em>The next layer is ready for review.</em></p>'
+          '<a href="${_escapeHtml(nextRoute.toString())}">Open #${nextPullRequest.number}</a></div>',
+        );
+      }
       buffer.writeln(
         '<a class="control-secondary control-link" href="${_escapeHtml(pull.url)}" target="_blank" rel="noopener">Open on GitHub</a>',
       );
     } else {
       final pending = _pullRequestAction != null;
+      final downstackPullRequest = snapshot.nextDownstackPullRequest;
+      final upstackPullRequest = snapshot.nextUpstackPullRequest;
+      final isAuthor =
+          snapshot.viewer.login.toLowerCase() == pull.authorLogin.toLowerCase();
+
+      buffer.writeln('<div class="control-action-block">');
+      buffer.writeln(
+        '<div class="control-action-heading"><span>Your review</span>'
+        '<small>${isAuthor ? 'Author' : 'Submit to GitHub'}</small></div>',
+      );
       buffer.writeln('<div class="review-action-row">');
       buffer.writeln(
         '<button id="approve-pr" class="control-approve" type="button" '
@@ -930,6 +942,11 @@ class ReviewPage {
         '${pending || !snapshot.viewer.canReview ? 'disabled' : ''}>Request changes</button>',
       );
       buffer.writeln('</div>');
+      if (!snapshot.viewer.canReview && isAuthor) {
+        buffer.writeln(
+          '<p class="control-action-hint">Authors cannot review their own pull request.</p>',
+        );
+      }
       if (_showChangeRequestForm) {
         buffer.writeln(
           '<div class="action-confirmation"><label for="change-request-message">What must change?</label>'
@@ -940,6 +957,8 @@ class ReviewPage {
           '${_pullRequestAction == 'request_changes' ? 'Sending...' : 'Send to GitHub'}</button></div></div>',
         );
       }
+      buffer.writeln('</div>');
+
       if (pull.mergeableState == 'behind' && snapshot.viewer.canUpdateBranch) {
         buffer.writeln(
           '<button id="update-pr-branch" class="control-secondary control-full" type="button" ${pending ? 'disabled' : ''}>'
@@ -950,28 +969,62 @@ class ReviewPage {
         final selectedMethod =
             _selectedMergeMethod ?? snapshot.repository.mergeMethods.first;
         buffer.writeln(
-          '<div class="merge-action-row"><select id="merge-method" aria-label="Merge method">',
+          '<div class="control-action-block control-merge-block">',
+        );
+        buffer.writeln(
+          '<div class="control-action-heading"><span>Merge</span>'
+          '<small>${snapshot.stack.length > 1 ? '${snapshot.stack.length} PR stack' : 'When gates pass'}</small></div>',
+        );
+        buffer.writeln(
+          '<fieldset class="merge-method-picker"><legend>Merge method</legend>',
         );
         for (final method in snapshot.repository.mergeMethods) {
           buffer.writeln(
-            '<option value="$method" ${method == selectedMethod ? 'selected' : ''}>${_mergeMethodLabel(method)}</option>',
+            '<label><input class="merge-method-input" type="radio" name="merge-method" '
+            'value="${_escapeHtml(method)}" ${method == selectedMethod ? 'checked' : ''} '
+            '${pending ? 'disabled' : ''}><span>${_escapeHtml(_mergeMethodShortLabel(method))}</span></label>',
           );
         }
-        buffer.writeln('</select>');
-        buffer.writeln(
-          '<button id="open-merge-confirmation" class="control-merge" type="button" '
-          '${pending || !snapshot.viewer.canMerge ? 'disabled' : ''}>Merge PR</button></div>',
-        );
-      }
-      if (_showMergeConfirmation) {
-        buffer.writeln(
-          '<div class="action-confirmation merge-confirmation"><strong>Merge #${pull.number} now?</strong>'
-          '<p>This will ${_escapeHtml(_mergeMethodLabel(_selectedMergeMethod ?? snapshot.repository.mergeMethods.first).toLowerCase())} '
-          '<code>${_escapeHtml(pull.headSha.substring(0, 7))}</code> into <code>${_escapeHtml(pull.baseRef)}</code>.</p>'
-          '<div><button id="cancel-merge" class="control-tertiary" type="button">Cancel</button>'
-          '<button id="confirm-merge" class="control-merge" type="button" ${pending ? 'disabled' : ''}>'
-          '${_pullRequestAction == 'merge' ? 'Merging...' : 'Confirm merge'}</button></div></div>',
-        );
+        buffer.writeln('</fieldset>');
+
+        if (downstackPullRequest != null) {
+          final downstackRoute = _stackPullRequestRoute(
+            downstackPullRequest.number,
+          );
+          buffer.writeln(
+            '<div class="stack-merge-guide"><span class="stack-guide-line" aria-hidden="true"></span>'
+            '<p><strong>Start with #${downstackPullRequest.number}</strong>'
+            '<em>Merge the lowest open layer before this pull request.</em></p>'
+            '<a href="${_escapeHtml(downstackRoute.toString())}">Review next <span aria-hidden="true">&#8594;</span></a></div>',
+          );
+        } else {
+          final mergeLabel =
+              '${_mergeMethodLabel(selectedMethod)} #${pull.number}';
+          buffer.writeln(
+            '<button id="open-merge-confirmation" class="control-merge control-full control-merge-submit" type="button" '
+            '${pending || !snapshot.viewer.canMerge ? 'disabled' : ''}>${_escapeHtml(mergeLabel)}</button>',
+          );
+          if (!snapshot.viewer.canMerge) {
+            buffer.writeln(
+              '<p class="control-action-hint control-merge-hint">Clear the blockers above to enable merge.</p>',
+            );
+          } else if (upstackPullRequest != null) {
+            buffer.writeln(
+              '<p class="control-action-hint control-merge-hint">After this lands, continue with #${upstackPullRequest.number}.</p>',
+            );
+          }
+        }
+        if (_showMergeConfirmation) {
+          buffer.writeln(
+            '<div class="action-confirmation merge-confirmation"><strong>Merge #${pull.number} now?</strong>'
+            '<p>This will ${_escapeHtml(_mergeMethodLabel(selectedMethod).toLowerCase())} '
+            '<code>${_escapeHtml(pull.headSha.substring(0, 7))}</code> into <code>${_escapeHtml(pull.baseRef)}</code>.</p>'
+            '<div><button id="cancel-merge" class="control-tertiary" type="button">Cancel</button>'
+            '<button id="confirm-merge" class="control-merge" type="button" ${pending ? 'disabled' : ''}>'
+            '${_pullRequestAction == 'merge' ? 'Merging...' : 'Confirm merge'}</button></div></div>',
+          );
+        }
+        buffer.writeln('</div>');
       }
     }
     buffer.writeln('</section>');
@@ -1008,6 +1061,22 @@ class ReviewPage {
     'rebase' => 'Rebase and merge',
     _ => 'Create merge commit',
   };
+
+  String _mergeMethodShortLabel(String method) => switch (method) {
+    'squash' => 'Squash',
+    'rebase' => 'Rebase',
+    _ => 'Merge commit',
+  };
+
+  Uri _stackPullRequestRoute(int number) => reviewRoute(
+    current: Uri.base,
+    owner: owner,
+    repo: repo,
+    prNumber: number,
+    previewMode: !persistReviewState,
+    returnScope: Uri.base.queryParameters['return_scope'],
+    returnOwner: Uri.base.queryParameters['return_owner'],
+  );
 
   String _relativeTime(DateTime time) {
     final age = DateTime.now().toUtc().difference(time.toUtc());
@@ -1089,10 +1158,6 @@ class ReviewPage {
       unawaited(_updatePullRequestBranch());
     });
     listen('#open-merge-confirmation', () {
-      final select = outputElement.querySelector(
-        '#merge-method',
-      ) as web.HTMLSelectElement?;
-      _selectedMergeMethod = select?.value ?? _selectedMergeMethod;
       _showMergeConfirmation = true;
       _showChangeRequestForm = false;
       _refreshPullRequestControlSurface();
@@ -1104,12 +1169,18 @@ class ReviewPage {
     listen('#confirm-merge', () {
       unawaited(_mergePullRequest());
     });
-    final methodSelect =
-        outputElement.querySelector('#merge-method') as web.HTMLSelectElement?;
-    methodSelect?.addEventListener(
-      'change',
-      ((web.Event _) => _selectedMergeMethod = methodSelect.value).toJS,
-    );
+    final methodInputs = outputElement.querySelectorAll('.merge-method-input');
+    for (var index = 0; index < methodInputs.length; index += 1) {
+      final input = methodInputs.item(index) as web.HTMLInputElement;
+      input.addEventListener(
+        'change',
+        ((web.Event _) {
+          if (!input.checked) return;
+          _selectedMergeMethod = input.value;
+          _refreshPullRequestControlSurface();
+        }).toJS,
+      );
+    }
   }
 
   Future<void> _approvePullRequest() async {
@@ -1162,6 +1233,7 @@ class ReviewPage {
     final snapshot = _pullRequestSnapshot;
     final method = _selectedMergeMethod;
     if (snapshot == null || method == null) return;
+    _nextStackPullRequestAfterMerge = snapshot.nextUpstackPullRequest;
     final result = await _runPullRequestAction('merge', () {
       return _pullRequestControlClient.merge(
         owner: owner,
@@ -1174,6 +1246,8 @@ class ReviewPage {
     if (result?.merged == true) {
       _showMergeConfirmation = false;
       await _loadPullRequestControl(forceRefresh: true);
+    } else {
+      _nextStackPullRequestAfterMerge = null;
     }
   }
 
@@ -1560,16 +1634,20 @@ class ReviewPage {
   String _renderAgentContextDrawer(Section section, AgentContext context) {
     final buffer = StringBuffer();
     buffer.writeln(
-      '<aside class="context-drawer" role="dialog" aria-label="Agent context">',
+      '<aside class="context-drawer" role="dialog" aria-modal="true" '
+      'aria-label="Change context" tabindex="-1">',
     );
     buffer.writeln('<div class="context-drawer-header">');
-    buffer.writeln('<div>');
-    buffer.writeln('<span class="drawer-eyebrow">Agent context</span>');
+    buffer.writeln('<div class="drawer-title">');
+    buffer.writeln('<span class="drawer-eyebrow">Change context</span>');
     buffer.writeln('<h2>${_escapeHtml(_basename(section.filePath))}</h2>');
-    buffer.writeln('<p>Lines ${section.startLine}-${section.endLine}</p>');
+    buffer.writeln(
+      '<p>${_escapeHtml(section.filePath)} &middot; lines ${section.startLine}-${section.endLine}</p>',
+    );
     buffer.writeln('</div>');
     buffer.writeln(
-      '<button class="drawer-close" aria-label="Close agent context">&times;</button>',
+      '<button class="drawer-close" type="button" title="Close" '
+      'aria-label="Close change context">&times;</button>',
     );
     buffer.writeln('</div>');
 
@@ -1584,44 +1662,38 @@ class ReviewPage {
     );
     buffer.writeln(
       '<span class="confidence confidence-${context.confidenceLabel.toLowerCase()}">'
-      '${_escapeHtml(context.confidenceLabel)} confidence</span>',
+      '${_escapeHtml(context.confidenceLabel)}</span>',
     );
     buffer.writeln('</div>');
 
-    buffer.writeln('<details class="context-block prompt-block" open>');
-    buffer.writeln(
-      '<summary><span>Originating prompt</span><span class="prompt-version">v${context.promptVersion}</span></summary>',
-    );
-    buffer.writeln('<p>${_escapeHtml(context.prompt)}</p>');
-    buffer.writeln('</details>');
-
-    buffer.writeln('<section class="context-block reasoning-block">');
-    buffer.writeln('<div class="context-block-title">Reasoning summary</div>');
+    buffer.writeln('<section class="context-summary">');
+    buffer.writeln('<span class="context-summary-label">What changed</span>');
+    buffer.writeln('<h3>${_escapeHtml(context.outcomeSummary)}</h3>');
+    buffer.writeln('<div class="context-summary-reason">');
+    buffer.writeln('<span>Why this approach</span>');
     buffer.writeln('<p>${_escapeHtml(context.reasoningSummary)}</p>');
-    buffer.writeln(
-      '<div class="summary-outcome"><span>Result</span>${_escapeHtml(context.outcomeSummary)}</div>',
-    );
+    buffer.writeln('</div>');
     buffer.writeln('</section>');
 
     if (context.disagreementDetected && context.disagreementSummary != null) {
-      buffer.writeln('<section class="context-block disagreement-block">');
-      buffer.writeln(
-        '<div class="context-block-title">Human disagreement</div>',
-      );
+      buffer.writeln('<section class="context-alert">');
+      buffer.writeln('<span>Reviewer attention</span>');
       buffer.writeln('<p>${_escapeHtml(context.disagreementSummary!)}</p>');
       buffer.writeln('</section>');
     }
 
     if (context.evidence.isNotEmpty) {
-      buffer.writeln('<section class="context-section">');
+      buffer.writeln('<section class="context-section evidence-section">');
       buffer.writeln(
         '<div class="context-section-heading"><h3>Evidence</h3><span>${context.evidence.length}</span></div>',
       );
       buffer.writeln('<div class="evidence-list">');
       for (final evidence in context.evidence) {
         buffer.writeln('<div class="evidence-item">');
+        buffer.writeln('<div>');
         buffer.writeln('<strong>${_escapeHtml(evidence.label)}</strong>');
         buffer.writeln('<p>${_escapeHtml(evidence.detail)}</p>');
+        buffer.writeln('</div>');
         buffer.writeln(
           '<code>${_escapeHtml(evidence.filePath)}:${_escapeHtml(evidence.locationLabel)}</code>',
         );
@@ -1631,10 +1703,19 @@ class ReviewPage {
       buffer.writeln('</section>');
     }
 
-    buffer.writeln('<section class="context-section">');
+    buffer.writeln('<details class="context-details">');
     buffer.writeln(
-      '<div class="context-section-heading"><h3>Activity</h3><span>${context.activities.length} steps</span></div>',
+      '<summary><span><strong>Prompt and activity</strong>'
+      '<small>${context.activities.length} recorded steps</small></span>'
+      '<i aria-hidden="true">&#8964;</i></summary>',
     );
+    buffer.writeln('<div class="context-details-body">');
+    buffer.writeln('<div class="prompt-detail">');
+    buffer.writeln(
+      '<div><span>Originating prompt</span><small>v${context.promptVersion}</small></div>',
+    );
+    buffer.writeln('<p>${_escapeHtml(context.prompt)}</p>');
+    buffer.writeln('</div>');
     buffer.writeln('<div class="activity-timeline">');
     for (final activity in context.activities) {
       buffer.writeln(
@@ -1656,7 +1737,8 @@ class ReviewPage {
       buffer.writeln('</div>');
     }
     buffer.writeln('</div>');
-    buffer.writeln('</section>');
+    buffer.writeln('</div>');
+    buffer.writeln('</details>');
 
     buffer.writeln('</div>');
     buffer.writeln('</aside>');
@@ -1731,6 +1813,20 @@ class ReviewPage {
       control.addEventListener(
         'click',
         ((web.Event _) {
+          _openAgentContextSectionId = null;
+          _render();
+        }).toJS,
+      );
+    }
+
+    final drawer =
+        outputElement.querySelector('.context-drawer') as web.HTMLElement?;
+    if (drawer != null) {
+      drawer.focus();
+      drawer.addEventListener(
+        'keydown',
+        ((web.KeyboardEvent event) {
+          if (event.key != 'Escape') return;
           _openAgentContextSectionId = null;
           _render();
         }).toJS,

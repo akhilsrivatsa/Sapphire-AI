@@ -7,6 +7,18 @@ export type GateState =
 
 export type GitHubWriteAccess = "granted" | "missing" | "unknown";
 
+export function canSubmitPullRequestReview(
+  viewerLogin: string,
+  authorLogin: string,
+  permission: string,
+  writeScopeGranted: boolean,
+  pullState: string,
+  merged: boolean,
+): boolean {
+  return writeScopeGranted && permission !== "none" && pullState === "open" &&
+    !merged && viewerLogin.toLowerCase() !== authorLogin.toLowerCase();
+}
+
 export function githubWriteAccess(
   scopeHeader: string | null,
   privateRepository: boolean,

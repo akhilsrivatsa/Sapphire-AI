@@ -1,9 +1,36 @@
 import {
   buildPullRequestStack,
+  canSubmitPullRequestReview,
   githubWriteAccess,
   latestReviews,
   normalizeGates,
 } from "./github_pr_control.ts";
+
+Deno.test("pull request authors cannot approve their own work", () => {
+  const allowed = canSubmitPullRequestReview(
+    "AkhilSrivatsa",
+    "akhilsrivatsa",
+    "admin",
+    true,
+    "open",
+    false,
+  );
+
+  if (allowed) throw new Error("Expected self-review to be denied.");
+});
+
+Deno.test("a different authorized reviewer can submit a review", () => {
+  const allowed = canSubmitPullRequestReview(
+    "bharath",
+    "akhilsrivatsa",
+    "maintain",
+    true,
+    "open",
+    false,
+  );
+
+  if (!allowed) throw new Error("Expected reviewer approval to be allowed.");
+});
 
 Deno.test("does not force reconnect without OAuth scope metadata", () => {
   if (githubWriteAccess(null, true) !== "unknown") {

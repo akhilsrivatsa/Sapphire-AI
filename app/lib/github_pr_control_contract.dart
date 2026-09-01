@@ -177,6 +177,20 @@ class GitHubPullRequestSnapshot {
     required this.installUrl,
     required this.fetchedAt,
   });
+
+  GitHubStackPullRequest? get nextDownstackPullRequest {
+    for (final item in stack) {
+      if (item.relation == 'downstack') return item;
+    }
+    return null;
+  }
+
+  GitHubStackPullRequest? get nextUpstackPullRequest {
+    for (final item in stack) {
+      if (item.relation == 'upstack') return item;
+    }
+    return null;
+  }
 }
 
 GitHubPullRequestSnapshot parseGitHubPullRequestSnapshot(Object? source) {
