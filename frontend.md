@@ -294,6 +294,7 @@ The response shape is:
 {
   "viewerLogin": "bharath",
   "grantedScopes": ["read:org", "repo"],
+  "oauthScopeMetadataAvailable": true,
   "installUrl": "https://github.com/apps/diffstate-reviews/installations/new",
   "accounts": [
     {
@@ -426,6 +427,16 @@ User-facing changes also require browser QA against a real PR plus desktop and
 - Supabase access-token refreshes may omit GitHub's provider token. The client
   retains that token separately from the refreshed session so authenticated
   workspace sync does not degrade into an unexpected reconnect loop.
+- OAuth scope metadata is advisory, not a session-validity signal. GitHub App
+  user access tokens legitimately return an empty `X-OAuth-Scopes` value. An
+  empty or absent scope header must be treated as unknown capability and the
+  requested GitHub operation must be allowed to determine authorization. Show
+  Reconnect GitHub only for a missing/invalid token or an explicit OAuth scope
+  set that lacks the required repository write scope.
+- Browser sessions are origin-scoped. Production, each Vercel preview host,
+  `127.0.0.1:8080`, and `127.0.0.1:8081` cannot share local storage, so the
+  first visit to each environment may require sign-in. Navigation within one
+  origin must never require another sign-in.
 - Supabase Auth owns credentials, provider identities, and sessions.
 - `public.profiles` is the app-facing user record. It stores the user id,
   GitHub login, display name, avatar URL, timestamps, `plan`, trial start/end,

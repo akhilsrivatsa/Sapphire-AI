@@ -44,6 +44,7 @@ class GitHubWorkspaceRepository {
 class GitHubWorkspace {
   final String viewerLogin;
   final List<String> grantedScopes;
+  final bool oauthScopeMetadataAvailable;
   final String installUrl;
   final List<GitHubWorkspaceAccount> accounts;
   final List<GitHubWorkspaceRepository> repositories;
@@ -53,6 +54,7 @@ class GitHubWorkspace {
   const GitHubWorkspace({
     required this.viewerLogin,
     required this.grantedScopes,
+    required this.oauthScopeMetadataAvailable,
     required this.installUrl,
     required this.accounts,
     required this.repositories,
@@ -129,6 +131,9 @@ GitHubWorkspace parseGitHubWorkspace(Object? source) {
   return GitHubWorkspace(
     viewerLogin: (source['viewerLogin'] as String).trim(),
     grantedScopes: (source['grantedScopes'] as List).cast<String>(),
+    oauthScopeMetadataAvailable:
+        source['oauthScopeMetadataAvailable'] as bool? ??
+        (source['grantedScopes'] as List).isNotEmpty,
     installUrl: source['installUrl'] as String,
     accounts: accounts,
     repositories: repositories,

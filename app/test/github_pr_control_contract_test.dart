@@ -30,6 +30,7 @@ void main() {
         'viewer': {
           'login': 'bharath',
           'permission': 'maintain',
+          'writeAccess': 'unknown',
           'writeScopeGranted': true,
           'canReview': true,
           'canMerge': true,
@@ -82,6 +83,7 @@ void main() {
 
     expect(snapshot.pullRequest.number, 42);
     expect(snapshot.viewer.canMerge, isTrue);
+    expect(snapshot.viewer.writeAccess, GitHubWriteAccess.unknown);
     expect(snapshot.gates.single.state, GitHubGateState.success);
     expect(snapshot.reviews.single.state, 'approved');
     expect(snapshot.stack.single.relation, 'current');
@@ -132,6 +134,7 @@ Map<String, Object> _minimalSnapshot() => {
     'viewer': {
       'login': 'reviewer',
       'permission': 'pull',
+      'writeAccess': 'missing',
       'writeScopeGranted': false,
       'canReview': false,
       'canMerge': false,

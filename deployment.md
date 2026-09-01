@@ -99,9 +99,11 @@ curl -i -X POST \
 ```
 
 The expected result is `401`; a `404` means the function was not deployed. A
-signed-in browser verification must then confirm a real status snapshot. Users
-who signed in before the `repo` scope was introduced need to reconnect GitHub
-once before write actions are enabled.
+signed-in browser verification must then confirm a real status snapshot. A
+Reconnect GitHub prompt is expected only for a missing/invalid provider token
+or an explicit OAuth scope set without repository write access. Empty scope
+metadata is valid for GitHub App user tokens and must not cause a reconnect
+loop.
 
 ## How deployment works
 

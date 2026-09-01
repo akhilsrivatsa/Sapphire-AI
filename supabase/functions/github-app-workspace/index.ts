@@ -305,7 +305,8 @@ Deno.serve(async (request) => {
     if (`${viewer.id}` !== authenticatedGitHubId) {
       return jsonResponse({ error: 'github_identity_mismatch' }, 403);
     }
-    const grantedScopes = (viewerResponse.headers.get('x-oauth-scopes') ?? '')
+    const scopeHeader = viewerResponse.headers.get('x-oauth-scopes');
+    const grantedScopes = (scopeHeader ?? '')
       .split(',')
       .map((scope) => scope.trim())
       .filter(Boolean);
@@ -487,6 +488,8 @@ Deno.serve(async (request) => {
     return jsonResponse({
       viewerLogin: viewer.login,
       grantedScopes,
+      oauthScopeMetadataAvailable: scopeHeader != null &&
+        scopeHeader.trim().length > 0,
       installUrl: GITHUB_APP_INSTALL_URL,
       accounts: availableAccounts.map((account) => ({
         login: account.login,

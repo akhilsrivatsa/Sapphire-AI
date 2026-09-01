@@ -14,6 +14,7 @@ import {
   GitHubCheckRun,
   GitHubCommitStatus,
   GitHubReview,
+  githubWriteAccess,
   latestReviews,
   normalizeGates,
   StackPullRequestInput,
@@ -187,7 +188,7 @@ async function authenticateViewer(request: Request): Promise<
   {
     token: string;
     viewer: GitHubViewer;
-    scopes: Set<string>;
+    scopeHeader: string | null;
   } | Response
 > {
   const identityId = await authenticatedGitHubIdentityId(request);
@@ -209,13 +210,11 @@ async function authenticateViewer(request: Request): Promise<
   if (`${viewer.id}` !== identityId) {
     return jsonResponse({ error: "github_identity_mismatch" }, 403);
   }
-  const scopes = new Set(
-    (response.headers.get("x-oauth-scopes") ?? "")
-      .split(",")
-      .map((scope) => scope.trim())
-      .filter(Boolean),
-  );
-  return { token, viewer, scopes };
+  return {
+    token,
+    viewer,
+    scopeHeader: response.headers.get("x-oauth-scopes"),
+  };
 }
 
 async function repositoryPermission(
@@ -286,7 +285,7 @@ async function buildSnapshot(
   number: number,
   userToken: string,
   viewer: GitHubViewer,
-  scopes: Set<string>,
+  scopeHeader: string | null,
 ) {
   const installationToken = await getInstallationToken(owner, repo);
   const readToken = installationToken ?? userToken;
@@ -365,8 +364,11 @@ async function buildSnapshot(
   const downstackCount =
     stack.filter((item) => item.relation === "downstack").length;
 
-  const writeScopeGranted = scopes.has("repo") ||
-    (!repository.private && scopes.has("public_repo"));
+  const writeAccess = githubWriteAccess(scopeHeader, repository.private);
+  // GitHub App user tokens use configured permissions rather than OAuth
+  // scopes, so their X-OAuth-Scopes header is empty. Unknown capability is
+  // allowed to reach GitHub; the operation itself remains authoritative.
+  const writeScopeGranted = writeAccess !== "missing";
   const canReviewPermission = permission !== "none";
   const canMergePermission = ["push", "maintain", "admin"].includes(permission);
   const blockedReasons: string[] = [];
@@ -457,6 +459,7 @@ async function buildSnapshot(
     viewer: {
       login: viewer.login,
       permission,
+      writeAccess,
       writeScopeGranted,
       canUpdateBranch: writeScopeGranted && canMergePermission &&
         pull.state === "open" && !pull.merged,
@@ -496,7 +499,7 @@ async function runAction(
   number: number,
   userToken: string,
   viewer: GitHubViewer,
-  scopes: Set<string>,
+  scopeHeader: string | null,
 ) {
   const snapshot = await buildSnapshot(
     owner,
@@ -504,7 +507,7 @@ async function runAction(
     number,
     userToken,
     viewer,
-    scopes,
+    scopeHeader,
   );
   const pull = snapshot.pullRequest;
   if (
@@ -519,7 +522,7 @@ async function runAction(
       409,
     );
   }
-  if (!snapshot.viewer.writeScopeGranted) {
+  if (snapshot.viewer.writeAccess === "missing") {
     return jsonResponse({ error: "github_write_scope_required" }, 403);
   }
 
@@ -572,7 +575,7 @@ async function runAction(
         number,
         userToken,
         viewer,
-        scopes,
+        scopeHeader,
       ),
     });
   }
@@ -604,7 +607,7 @@ async function runAction(
         number,
         userToken,
         viewer,
-        scopes,
+        scopeHeader,
       ),
     });
   }
@@ -683,7 +686,7 @@ Deno.serve(async (request) => {
           number,
           authenticated.token,
           authenticated.viewer,
-          authenticated.scopes,
+          authenticated.scopeHeader,
         ),
       });
     }
@@ -694,7 +697,7 @@ Deno.serve(async (request) => {
       number,
       authenticated.token,
       authenticated.viewer,
-      authenticated.scopes,
+      authenticated.scopeHeader,
     );
   } catch (error) {
     if (error instanceof GitHubApiError) {

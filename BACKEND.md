@@ -85,7 +85,7 @@ the viewer through `/user`, loads `/user/orgs` and the viewer's public
 and only then mints installation tokens.
 
 - **Request**: authenticated `POST` with no body.
-- **Success (200)**: `{ viewerLogin, grantedScopes, installUrl, accounts, repositories, pullRequests, warnings }`; the exact field contract is in `frontend.md`.
+- **Success (200)**: `{ viewerLogin, grantedScopes, oauthScopeMetadataAvailable, installUrl, accounts, repositories, pullRequests, warnings }`; the exact field contract is in `frontend.md`. Empty scope metadata is valid for a GitHub App user token and must not trigger reconnect.
 - **Reconnect required (401)**: missing or invalid GitHub provider token.
 - **Upstream failure (502)**: GitHub or installation enumeration failed.
 - Public collaborator and organization repositories are grouped by owner even
@@ -143,8 +143,11 @@ Provides the live GitHub control plane for one PR.
 - **Stack policy**: same-repository PRs are linked by `child.base.ref ==
   parent.head.ref`. An open downstack PR blocks merging the current PR.
 - **Safety**: the function never persists or logs either GitHub token. A stale
-  SHA returns `409 head_changed`; missing OAuth write scope returns a reconnect
-  state; GitHub rule failures remain explicit rather than being bypassed.
+  SHA returns `409 head_changed`; an explicit OAuth scope set missing repository
+  write access returns a reconnect state. Empty scope metadata is treated as
+  unknown because GitHub App user tokens do not use OAuth scopes, so GitHub's
+  mutation response remains authoritative. GitHub rule failures remain
+  explicit rather than being bypassed.
 
 ### `github-app-pull-requests`
 Lists every open PR in one repo through the GitHub App's installation token — the private-repo equivalent of `GitHubAdapter.fetchOpenPullRequests`.
