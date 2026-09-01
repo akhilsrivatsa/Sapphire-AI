@@ -5,7 +5,7 @@ import 'supabase_client.dart';
 
 export 'code_classification_contract.dart';
 
-/// Sends every changed file's real content to Gemini (via the
+/// Sends every changed file's real content to the LLM (via the
 /// `classify-pr` Edge Function) and returns classification + within-diff
 /// relationship data keyed by each chunk's stable id.
 ///
@@ -15,8 +15,13 @@ export 'code_classification_contract.dart';
 /// docs/changes/0021-remove-tree-sitter.md for why). See
 /// [mapClassificationResponse] for the actual matching logic.
 ///
+/// Dependency lockfiles ([isLockfile]) are skipped entirely -- not
+/// reviewable source code, and can be large enough to blow a single
+/// provider's per-request token budget on their own (found live against
+/// a real PR with a multi-megabyte `package-lock.json`).
+///
 /// Best-effort throughout: a file with no fetchable content, a request
-/// failure, or a response Gemini couldn't produce just gets skipped --
+/// failure, or a response the model couldn't produce just gets skipped --
 /// this is a labeling/ordering aid, not something the rest of the review
 /// flow depends on, so a failure here should never block loading the PR.
 Future<Map<String, SectionCodeContext>> analyzeChangedFiles(
@@ -25,6 +30,7 @@ Future<Map<String, SectionCodeContext>> analyzeChangedFiles(
 ) async {
   final requestFiles = <Map<String, String>>[];
   for (final file in files) {
+    if (isLockfile(file.path)) continue;
     final chunks = chunksByFilePath[file.path];
     if (chunks == null || chunks.isEmpty) continue;
     final content = await resolveRawContent(file);
