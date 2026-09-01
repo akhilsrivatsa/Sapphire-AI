@@ -1,4 +1,15 @@
-import { toGeminiSchema, toGroqJsonSchema } from "./llm.ts";
+import {
+  toGeminiSchema,
+  toGroqJsonSchema,
+  windowedNumberedContent,
+} from "./llm.ts";
+
+function makeFile(lineCount: number): string {
+  return Array.from(
+    { length: lineCount },
+    (_, i) => `line ${i + 1} of a test file`,
+  ).join("\n");
+}
 
 Deno.test("toGeminiSchema converts a plain type to Gemini's Type enum", () => {
   const converted = toGeminiSchema({ type: "string" });
@@ -89,6 +100,85 @@ Deno.test("toGroqJsonSchema passes a nullable union through unchanged", () => {
       `Expected the type union to pass through as-is, got ${
         JSON.stringify(type)
       }`,
+    );
+  }
+});
+
+Deno.test("windowedNumberedContent returns the whole file unwindowed when it fits the budget", () => {
+  const content = makeFile(5);
+  const result = windowedNumberedContent(content, 2, 3, 10000);
+  if (!result.startsWith("1: line 1")) {
+    throw new Error(`Expected the file to start at line 1, got: ${result}`);
+  }
+  if (!result.includes("5: line 5")) {
+    throw new Error("Expected the last line to still be present.");
+  }
+  if (result.includes("omitted")) {
+    throw new Error("A file within budget must not be windowed at all.");
+  }
+});
+
+Deno.test("windowedNumberedContent always keeps the full selection when windowing a large file", () => {
+  const content = makeFile(2000);
+  // Each numbered line is roughly 25-30 chars; a tiny budget forces
+  // windowing while the selection itself (a handful of lines) still
+  // fits easily.
+  const result = windowedNumberedContent(content, 1000, 1005, 500);
+  for (let line = 1000; line <= 1005; line++) {
+    if (!result.includes(`${line}: line ${line} of a test file`)) {
+      throw new Error(
+        `Selected line ${line} must always be present in the window, even under a tight budget.`,
+      );
+    }
+  }
+});
+
+Deno.test("windowedNumberedContent keeps real line numbers, not window-relative ones", () => {
+  const content = makeFile(2000);
+  const result = windowedNumberedContent(content, 1000, 1001, 500);
+  // A window starting well after line 1 must not renumber from 1 -- the
+  // whole point is that the model's line-number output stays trustworthy
+  // against the real file.
+  if (result.trim().startsWith("1: ")) {
+    throw new Error(
+      "A windowed selection deep in the file must not restart numbering at 1.",
+    );
+  }
+});
+
+Deno.test("windowedNumberedContent notes omitted line ranges at both ends when windowed", () => {
+  const content = makeFile(2000);
+  const result = windowedNumberedContent(content, 1000, 1001, 500);
+  if (!result.includes("omitted")) {
+    throw new Error("A windowed result must note that lines were omitted.");
+  }
+  if (!result.startsWith("… (lines 1-")) {
+    throw new Error("Must note the omitted range at the start of the file.");
+  }
+  if (!result.trimEnd().match(/omitted\)$/)) {
+    throw new Error("Must note the omitted range at the end of the file.");
+  }
+});
+
+Deno.test("windowedNumberedContent handles a selection at the very start of the file", () => {
+  const content = makeFile(2000);
+  const result = windowedNumberedContent(content, 1, 2, 500);
+  if (!result.startsWith("1: line 1")) {
+    throw new Error(
+      "A selection starting at line 1 must not omit anything before it.",
+    );
+  }
+  if (result.includes("lines 1-")) {
+    throw new Error("Nothing before line 1 exists to omit.");
+  }
+});
+
+Deno.test("windowedNumberedContent handles a selection at the very end of the file", () => {
+  const content = makeFile(2000);
+  const result = windowedNumberedContent(content, 1999, 2000, 500);
+  if (!result.trimEnd().endsWith("2000: line 2000 of a test file")) {
+    throw new Error(
+      "A selection ending at the last line must not omit anything after it.",
     );
   }
 });
