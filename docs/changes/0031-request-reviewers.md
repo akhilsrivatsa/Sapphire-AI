@@ -22,6 +22,11 @@ The action requires repository write access, revalidates candidates against
 GitHub immediately before submission, excludes the pull request author and the
 requester, rejects duplicate pending requests, and returns a fresh snapshot.
 
+The picker opens without rebuilding its control surface, and successful
+requests update the already-validated snapshot instead of repeating every
+GitHub status query. On desktop, the file workspace and GitHub control rail use
+independent bounded scroll regions so activity in one does not move the other.
+
 ## Verification
 
 Run the Dart and Deno test suites, build the release bundle, deploy the updated

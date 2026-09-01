@@ -643,7 +643,7 @@ async function runAction(
         409,
       );
     }
-    await githubJson(
+    const updatedPull = await githubJson<GitHubPullRequest>(
       `${pullUrl}/requested_reviewers`,
       userToken,
       {
@@ -656,14 +656,16 @@ async function runAction(
       message: `Review requested from ${reviewers.length} ${
         reviewers.length === 1 ? "person" : "people"
       } on GitHub.`,
-      snapshot: await buildSnapshot(
-        owner,
-        repo,
-        number,
-        userToken,
-        viewer,
-        scopeHeader,
-      ),
+      snapshot: {
+        ...snapshot,
+        requestedReviewers: (updatedPull.requested_reviewers ?? []).map(
+          (reviewer) => ({
+            login: reviewer.login,
+            avatarUrl: reviewer.avatar_url ?? null,
+          }),
+        ),
+        fetchedAt: new Date().toISOString(),
+      },
     });
   }
 

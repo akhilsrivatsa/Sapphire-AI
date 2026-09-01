@@ -597,7 +597,7 @@ class ReviewPage {
     }
     buffer.writeln('</aside>');
 
-    buffer.writeln('<main class="main-content">');
+    buffer.writeln('<main class="main-content review-main-content">');
     buffer.writeln('<div class="review-layout">');
     buffer.writeln('<div class="review-workspace">');
     buffer.writeln(_renderReviewToolbar(visibleSections));
@@ -1120,63 +1120,63 @@ class ReviewPage {
         '<small>${requested.isEmpty ? 'No pending requests' : '${requested.length} pending'}</small></div>',
       );
 
-    if (!_showReviewerPicker) {
+    buffer.writeln(
+      '<div id="reviewer-request-summary" class="reviewer-request-summary" ${_showReviewerPicker ? 'hidden' : ''}>'
+      '<p><strong>${requested.isEmpty ? 'Bring in another reviewer' : 'Add another reviewer'}</strong>'
+      '<em>Choose people with access to this repository.</em></p>'
+      '<button id="open-reviewer-picker" class="control-secondary" type="button" '
+      'aria-expanded="${_showReviewerPicker ? 'true' : 'false'}" ${pending ? 'disabled' : ''}>Choose reviewers</button></div>',
+    );
+    buffer.writeln(
+      '<div id="reviewer-picker" class="reviewer-picker" ${_showReviewerPicker ? '' : 'hidden'}>'
+      '<label class="reviewer-search" for="reviewer-search-input">'
+      '<span>Find a repo member</span><input id="reviewer-search-input" type="search" '
+      'autocomplete="off" placeholder="Search by GitHub username"></label>',
+    );
+    if (snapshot.assignableReviewers.isEmpty) {
       buffer.writeln(
-        '<div class="reviewer-request-summary"><p><strong>${requested.isEmpty ? 'Bring in another reviewer' : 'Add another reviewer'}</strong>'
-        '<em>Choose people with access to this repository.</em></p>'
-        '<button id="open-reviewer-picker" class="control-secondary" type="button" ${pending ? 'disabled' : ''}>Choose reviewers</button></div>',
+        '<p class="reviewer-picker-empty">No other eligible repository members were found.</p>',
       );
     } else {
       buffer.writeln(
-        '<div class="reviewer-picker"><label class="reviewer-search" for="reviewer-search-input">'
-        '<span>Find a repo member</span><input id="reviewer-search-input" type="search" '
-        'autocomplete="off" placeholder="Search by GitHub username"></label>',
+        '<div class="reviewer-options" role="group" aria-label="Eligible reviewers">',
       );
-      if (snapshot.assignableReviewers.isEmpty) {
+      for (final reviewer in snapshot.assignableReviewers) {
+        final normalized = reviewer.login.toLowerCase();
+        final isRequested = requested.contains(normalized);
+        final review = snapshot.reviewBy(reviewer.login);
+        final detail = isRequested
+            ? 'Review already requested'
+            : review == null
+            ? 'Repository member'
+            : '${_reviewStateLabel(review.state)} previously';
+        final isSelected = _selectedReviewerLogins.contains(normalized);
         buffer.writeln(
-          '<p class="reviewer-picker-empty">No other eligible repository members were found.</p>',
-        );
-      } else {
-        buffer.writeln(
-          '<div class="reviewer-options" role="group" aria-label="Eligible reviewers">',
-        );
-        for (final reviewer in snapshot.assignableReviewers) {
-          final normalized = reviewer.login.toLowerCase();
-          final isRequested = requested.contains(normalized);
-          final review = snapshot.reviewBy(reviewer.login);
-          final detail = isRequested
-              ? 'Review already requested'
-              : review == null
-              ? 'Repository member'
-              : '${_reviewStateLabel(review.state)} previously';
-          final isSelected = _selectedReviewerLogins.contains(normalized);
-          buffer.writeln(
-            '<label class="reviewer-option${isRequested ? ' reviewer-option-pending' : ''}" '
-            'data-reviewer-search="${_escapeHtml(normalized)}">'
-            '<input class="reviewer-candidate-input" type="checkbox" value="${_escapeHtml(reviewer.login)}" '
-            '${isRequested || isSelected ? 'checked' : ''} ${isRequested || pending ? 'disabled' : ''}>'
-            '${_reviewerAvatar(reviewer.login, reviewer.avatarUrl)}'
-            '<span><strong>${_escapeHtml(reviewer.login)}</strong><em>${_escapeHtml(detail)}</em></span>'
-            '<i aria-hidden="true">&#10003;</i></label>',
-          );
-        }
-        buffer.writeln('</div>');
-        buffer.writeln(
-          '<p id="reviewer-search-empty" class="reviewer-picker-empty" hidden>No matching repository members.</p>',
+          '<label class="reviewer-option${isRequested ? ' reviewer-option-pending' : ''}" '
+          'data-reviewer-search="${_escapeHtml(normalized)}">'
+          '<input class="reviewer-candidate-input" type="checkbox" value="${_escapeHtml(reviewer.login)}" '
+          '${isRequested || isSelected ? 'checked' : ''} ${isRequested || pending ? 'disabled' : ''}>'
+          '${_reviewerAvatar(reviewer.login, reviewer.avatarUrl)}'
+          '<span><strong>${_escapeHtml(reviewer.login)}</strong><em>${_escapeHtml(detail)}</em></span>'
+          '<i aria-hidden="true">&#10003;</i></label>',
         );
       }
+      buffer.writeln('</div>');
       buffer.writeln(
-        '<div class="reviewer-picker-footer"><span id="reviewer-selection-count">$selectedCount selected</span>'
-        '<div><button id="cancel-reviewer-picker" class="control-tertiary" type="button">Cancel</button>'
-        '<button id="submit-reviewer-request" class="control-primary" type="button" '
-        '${pending || selectedCount == 0 ? 'disabled' : ''}>'
-        '${_pullRequestAction == 'request_reviewers'
-            ? 'Requesting...'
-            : selectedCount == 0
-            ? 'Request reviews'
-            : 'Request $selectedCount ${selectedCount == 1 ? 'review' : 'reviews'}'}</button></div></div></div>',
+        '<p id="reviewer-search-empty" class="reviewer-picker-empty" hidden>No matching repository members.</p>',
       );
     }
+    buffer.writeln(
+      '<div class="reviewer-picker-footer"><span id="reviewer-selection-count">$selectedCount selected</span>'
+      '<div><button id="cancel-reviewer-picker" class="control-tertiary" type="button">Cancel</button>'
+      '<button id="submit-reviewer-request" class="control-primary" type="button" '
+      '${pending || selectedCount == 0 ? 'disabled' : ''}>'
+      '${_pullRequestAction == 'request_reviewers'
+          ? 'Requesting...'
+          : selectedCount == 0
+          ? 'Request reviews'
+          : 'Request $selectedCount ${selectedCount == 1 ? 'review' : 'reviews'}'}</button></div></div></div>',
+    );
     buffer.writeln('</div>');
     return buffer.toString();
   }
@@ -1282,7 +1282,13 @@ class ReviewPage {
       _showChangeRequestForm = false;
       _showMergeConfirmation = false;
       _selectedReviewerLogins.clear();
-      _refreshPullRequestControlSurface();
+      final summary = outputElement.querySelector(
+        '#reviewer-request-summary',
+      ) as web.HTMLElement?;
+      final picker =
+          outputElement.querySelector('#reviewer-picker') as web.HTMLElement?;
+      if (summary != null) summary.hidden = true.toJS;
+      if (picker != null) picker.hidden = false.toJS;
       (outputElement.querySelector(
         '#reviewer-search-input',
       ) as web.HTMLInputElement?)?.focus();

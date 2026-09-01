@@ -528,12 +528,19 @@ User-facing changes also require browser QA against a real PR plus desktop and
 - The reviewer picker must support type-ahead filtering, multiple selection,
   keyboard focus, pending-request visibility, prior-review context, disabled
   submission with no selection, and a clear pending/result state.
+- Opening the picker and selecting a reviewer are local interactions. They must
+  update the existing DOM immediately and must not fetch data or rebuild the
+  complete pull request control surface.
 - Already-requested reviewers stay visible but cannot be submitted twice.
   Reviewers who previously submitted a decision can be selected again because
   GitHub supports re-requesting a review after new changes.
 - `github-pr-control` must return `viewer.canRequestReview`,
   `assignableReviewers`, and `requestedReviewers`, and must return a fresh
-  snapshot after a successful request so every surface stays synchronized.
+  synchronized snapshot after a successful request so every surface stays
+  consistent.
+- On wide review layouts, the file workspace and GitHub control rail are
+  independent scroll regions. Wheel or trackpad input over checks, reviewers,
+  approvals, or merge controls must never move the file diff underneath it.
 
 ## Deployment
 
