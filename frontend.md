@@ -90,6 +90,14 @@ control. Those belong under `supabase/` and ship in separate backend PRs.
   repository-supported merge methods as a keyboard-accessible segmented
   control, keep unavailable merge actions visible with a concise blocker, and
   require confirmation against the current head SHA before submission.
+- Review assignment and review outcome are separate live GitHub facts. Queue
+  badges, filters, detail summaries, and available actions must all use the
+  latest effective review per GitHub user. Never label an approved PR as
+  awaiting review merely because GitHub cleared its reviewer assignment.
+- Once the signed-in viewer has approved or requested changes, show that
+  recorded decision instead of offering the same action again. Offer only the
+  valid decision transition, and optimistically update the cached queue from
+  the mutation response before revalidating the workspace.
 - Stacked PR workflows are bottom-up. When a downstack PR remains open, replace
   the current merge command with a direct route to the lowest open layer. After
   a successful merge, offer the next upstack PR without automatically moving
@@ -224,6 +232,10 @@ Every `PullRequestSummary` requires:
 - `updatedAt`: timestamp used for ordering and recency.
 - `authorLogin`: GitHub login of the PR author.
 - `requestedReviewerLogins`: current requested reviewer logins.
+- `reviews`: latest effective review per reviewer, with `login` and normalized
+  `state` (`approved`, `changes_requested`, `commented`, or `dismissed`).
+- `reviewSyncComplete`: whether review history loaded successfully. A false
+  value must render as a scoped synchronization state, not as no activity.
 
 GitHub `404` means missing or private through this unauthenticated path. The
 frontend then tries the private-repository feed instead of showing an empty
@@ -253,7 +265,11 @@ Successful response:
       "title": "feat(frontend): add agent-context review workspace",
       "updatedAt": "2026-08-29T21:12:26Z",
       "authorLogin": "Bharath180498",
-      "requestedReviewerLogins": ["reviewer-login"]
+      "requestedReviewerLogins": [],
+      "reviews": [
+        {"login": "reviewer-login", "state": "approved"}
+      ],
+      "reviewSyncComplete": true
     }
   ]
 }
@@ -264,7 +280,8 @@ Backend requirements:
 - Authenticate the SapphireAI session before accessing the GitHub App.
 - Resolve the installation for exactly the requested owner/repository.
 - Return every open PR, paginated, newest-updated first.
-- Return only the fields above; never return an installation token.
+- Return the latest effective review per reviewer as well as pending reviewer
+  assignments; never return an installation token.
 - Use ISO-8601 UTC timestamps.
 - Return a structured `404` with `error: "not_installed"` and an `installUrl`
   when the GitHub App is not installed.
@@ -297,7 +314,8 @@ Mutations send the snapshot's `headSha` as `expectedHeadSha`. A stale tab must
 receive `409 head_changed` and refresh instead of acting on a newer revision.
 Approvals, change requests, branch updates, and merges require an explicit
 human click; merge additionally requires an inline confirmation. Successful
-mutations update or invalidate the 15-second snapshot cache immediately.
+mutations update the PR snapshot and cached workspace summary from the same
+response, then invalidate both for background revalidation.
 The backend must compare GitHub logins case-insensitively and reject approvals
 or change requests when the signed-in viewer authored the pull request. The UI
 mirrors this rule with disabled review controls, but it is never the authority.

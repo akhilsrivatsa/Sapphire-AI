@@ -191,6 +191,23 @@ class GitHubPullRequestSnapshot {
     }
     return null;
   }
+
+  GitHubPullRequestReview? reviewBy(String login) {
+    final normalized = login.toLowerCase();
+    for (final review in reviews) {
+      if (review.login.toLowerCase() == normalized) return review;
+    }
+    return null;
+  }
+
+  GitHubPullRequestReview? get viewerReview => reviewBy(viewer.login);
+
+  bool get viewerReviewRequested {
+    final normalized = viewer.login.toLowerCase();
+    return requestedReviewers.any(
+      (reviewer) => reviewer.login.toLowerCase() == normalized,
+    );
+  }
 }
 
 GitHubPullRequestSnapshot parseGitHubPullRequestSnapshot(Object? source) {

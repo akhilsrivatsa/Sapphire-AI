@@ -937,21 +937,61 @@ class ReviewPage {
       final upstackPullRequest = snapshot.nextUpstackPullRequest;
       final isAuthor =
           snapshot.viewer.login.toLowerCase() == pull.authorLogin.toLowerCase();
+      final viewerReview = snapshot.viewerReview;
+      final viewerApproved = viewerReview?.state == 'approved';
+      final viewerRequestedChanges = viewerReview?.state == 'changes_requested';
+      final viewerReviewRequested = snapshot.viewerReviewRequested;
+      final viewerDecisionCurrent =
+          !viewerReviewRequested && (viewerApproved || viewerRequestedChanges);
+      final reviewHeading = isAuthor
+          ? 'Author'
+          : viewerReviewRequested
+          ? 'Review requested'
+          : viewerApproved
+          ? 'Approved on GitHub'
+          : viewerRequestedChanges
+          ? 'Changes requested on GitHub'
+          : 'Submit to GitHub';
 
       buffer.writeln('<div class="control-action-block">');
       buffer.writeln(
         '<div class="control-action-heading"><span>Your review</span>'
-        '<small>${isAuthor ? 'Author' : 'Submit to GitHub'}</small></div>',
+        '<small>$reviewHeading</small></div>',
       );
-      buffer.writeln('<div class="review-action-row">');
+      if (viewerDecisionCurrent) {
+        final stateClass = viewerApproved ? 'approved' : 'changes';
+        final stateTitle = viewerApproved
+            ? 'You approved this pull request'
+            : 'You requested changes';
+        final stateDetail = viewerApproved
+            ? 'Your approval is recorded on the current GitHub review.'
+            : 'Your latest GitHub review is blocking merge until the decision changes.';
+        buffer.writeln(
+          '<div class="control-current-review $stateClass"><i aria-hidden="true">${viewerApproved ? '&#10003;' : '!'}</i>'
+          '<span><strong>$stateTitle</strong><em>$stateDetail</em></span></div>',
+        );
+      }
       buffer.writeln(
-        '<button id="approve-pr" class="control-approve" type="button" '
-        '${pending || !snapshot.viewer.canReview ? 'disabled' : ''}>Approve</button>',
+        '<div class="review-action-row${viewerDecisionCurrent ? ' review-action-row-single' : ''}">',
       );
-      buffer.writeln(
-        '<button id="open-change-request" class="control-secondary" type="button" '
-        '${pending || !snapshot.viewer.canReview ? 'disabled' : ''}>Request changes</button>',
-      );
+      if (!viewerApproved || viewerReviewRequested) {
+        buffer.writeln(
+          '<button id="approve-pr" class="control-approve" type="button" '
+          '${pending || !snapshot.viewer.canReview ? 'disabled' : ''}>'
+          '${viewerRequestedChanges
+              ? 'Approve instead'
+              : viewerReviewRequested
+              ? 'Approve new changes'
+              : 'Approve'}</button>',
+        );
+      }
+      if (!viewerRequestedChanges || viewerReviewRequested) {
+        buffer.writeln(
+          '<button id="open-change-request" class="control-secondary" type="button" '
+          '${pending || !snapshot.viewer.canReview ? 'disabled' : ''}>'
+          '${viewerApproved && !viewerReviewRequested ? 'Change to request changes' : 'Request changes'}</button>',
+        );
+      }
       buffer.writeln('</div>');
       if (!snapshot.viewer.canReview && isAuthor) {
         buffer.writeln(

@@ -151,22 +151,30 @@ class GitHubAdapter implements CodeHostAdapter, PullRequestFeed {
 
       final pageItems = (jsonDecode(res.body) as List)
           .cast<Map<String, dynamic>>();
-      pullRequests.addAll(
-        pageItems.map(
-          (item) => PullRequestSummary(
-            repositoryOwner: owner,
-            repositoryName: repo,
-            number: item['number'] as int,
-            title: item['title'] as String,
-            updatedAt: DateTime.parse(item['updated_at'] as String),
-            authorLogin: item['user']['login'] as String,
-            requestedReviewerLogins: (item['requested_reviewers'] as List)
-                .cast<Map<String, dynamic>>()
-                .map((reviewer) => reviewer['login'] as String)
-                .toList(),
-          ),
-        ),
-      );
+      final pageSummaries = await _mapWithConcurrency(pageItems, 6, (
+        item,
+      ) async {
+        final reviewResult = await _fetchPullRequestReviews(
+          owner: owner,
+          repo: repo,
+          number: item['number'] as int,
+        );
+        return PullRequestSummary(
+          repositoryOwner: owner,
+          repositoryName: repo,
+          number: item['number'] as int,
+          title: item['title'] as String,
+          updatedAt: DateTime.parse(item['updated_at'] as String),
+          authorLogin: item['user']['login'] as String,
+          requestedReviewerLogins: (item['requested_reviewers'] as List)
+              .cast<Map<String, dynamic>>()
+              .map((reviewer) => reviewer['login'] as String)
+              .toList(),
+          reviews: reviewResult.reviews,
+          reviewSyncComplete: reviewResult.complete,
+        );
+      });
+      pullRequests.addAll(pageSummaries);
 
       if (pageItems.length < 100) break; // last page
       page += 1;
@@ -174,6 +182,113 @@ class GitHubAdapter implements CodeHostAdapter, PullRequestFeed {
 
     return pullRequests;
   }
+
+  Future<_PublicReviewResult> _fetchPullRequestReviews({
+    required String owner,
+    required String repo,
+    required int number,
+  }) async {
+    try {
+      final reviews = <Map<String, dynamic>>[];
+      var page = 1;
+      while (true) {
+        final uri = Uri.parse(
+          'https://api.github.com/repos/$owner/$repo/pulls/$number/reviews',
+        ).replace(queryParameters: {'per_page': '100', 'page': '$page'});
+        final response = await http.get(
+          uri,
+          headers: {'Accept': 'application/vnd.github+json'},
+        );
+        if (response.statusCode != 200) {
+          return const _PublicReviewResult(reviews: [], complete: false);
+        }
+        final batch = (jsonDecode(response.body) as List)
+            .cast<Map<String, dynamic>>();
+        reviews.addAll(batch);
+        if (batch.length < 100) break;
+        page += 1;
+      }
+      return _PublicReviewResult(
+        reviews: _latestReviewSummaries(reviews),
+        complete: true,
+      );
+    } catch (_) {
+      return const _PublicReviewResult(reviews: [], complete: false);
+    }
+  }
+}
+
+class _PublicReviewResult {
+  final List<PullRequestReviewSummary> reviews;
+  final bool complete;
+
+  const _PublicReviewResult({required this.reviews, required this.complete});
+}
+
+List<PullRequestReviewSummary> _latestReviewSummaries(
+  List<Map<String, dynamic>> reviews,
+) {
+  final sorted = [...reviews]
+    ..sort((left, right) {
+      final timeOrder = ((left['submitted_at'] as String?) ?? '').compareTo(
+        (right['submitted_at'] as String?) ?? '',
+      );
+      if (timeOrder != 0) return timeOrder;
+      return ((left['id'] as num?)?.toInt() ?? 0).compareTo(
+        (right['id'] as num?)?.toInt() ?? 0,
+      );
+    });
+  final latest = <String, PullRequestReviewSummary>{};
+  for (final review in sorted) {
+    final user = review['user'];
+    final login = user is Map ? user['login'] : null;
+    final rawState = review['state'];
+    if (login is! String || login.trim().isEmpty || rawState is! String) {
+      continue;
+    }
+    final state = switch (rawState.toUpperCase()) {
+      'APPROVED' => 'approved',
+      'CHANGES_REQUESTED' => 'changes_requested',
+      'COMMENTED' => 'commented',
+      'DISMISSED' => 'dismissed',
+      _ => null,
+    };
+    if (state == null) continue;
+    final key = login.toLowerCase();
+    final existing = latest[key];
+    if (state == 'commented' &&
+        existing != null &&
+        existing.state != 'commented') {
+      continue;
+    }
+    latest[key] = PullRequestReviewSummary(login: login, state: state);
+  }
+  return latest.values.toList()
+    ..sort((left, right) => left.login.compareTo(right.login));
+}
+
+Future<List<R>> _mapWithConcurrency<T, R>(
+  List<T> items,
+  int concurrency,
+  Future<R> Function(T item) mapper,
+) async {
+  final results = List<R?>.filled(items.length, null);
+  var nextIndex = 0;
+
+  Future<void> worker() async {
+    while (nextIndex < items.length) {
+      final index = nextIndex++;
+      results[index] = await mapper(items[index]);
+    }
+  }
+
+  await Future.wait(
+    List.generate(
+      items.length < concurrency ? items.length : concurrency,
+      (_) => worker(),
+    ),
+  );
+  return results.cast<R>();
 }
 
 class _TimedGitHubValue<T> {

@@ -105,6 +105,43 @@ void main() {
     expect(snapshot.nextUpstackPullRequest?.number, 12);
   });
 
+  test('finds the signed-in viewer latest review case-insensitively', () {
+    final source = _minimalSnapshot();
+    (source['snapshot'] as Map)['reviews'] = [
+      {
+        'login': 'Reviewer',
+        'avatarUrl': null,
+        'state': 'approved',
+        'submittedAt': '2026-08-31T10:01:00Z',
+      },
+    ];
+
+    final snapshot = parseGitHubPullRequestSnapshot(source);
+
+    expect(snapshot.viewerReview?.state, 'approved');
+    expect(snapshot.viewerReviewRequested, isFalse);
+  });
+
+  test('distinguishes a re-review request from an existing decision', () {
+    final source = _minimalSnapshot();
+    (source['snapshot'] as Map)['reviews'] = [
+      {
+        'login': 'reviewer',
+        'avatarUrl': null,
+        'state': 'approved',
+        'submittedAt': '2026-08-31T10:01:00Z',
+      },
+    ];
+    (source['snapshot'] as Map)['requestedReviewers'] = [
+      {'login': 'Reviewer', 'avatarUrl': null},
+    ];
+
+    final snapshot = parseGitHubPullRequestSnapshot(source);
+
+    expect(snapshot.viewerReview?.state, 'approved');
+    expect(snapshot.viewerReviewRequested, isTrue);
+  });
+
   test('rejects unknown gate states', () {
     final invalid = _minimalSnapshot();
     (invalid['snapshot'] as Map)['gates'] = [

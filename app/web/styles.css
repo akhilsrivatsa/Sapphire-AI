@@ -1343,6 +1343,68 @@ a.gate-item:hover {
   gap: 7px;
 }
 
+.review-action-row-single {
+  grid-template-columns: 1fr;
+}
+
+.control-current-review {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 9px;
+  padding: 9px;
+  border: 1px solid;
+  border-radius: 6px;
+}
+
+.control-current-review > i {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 6px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 800;
+}
+
+.control-current-review strong,
+.control-current-review em {
+  display: block;
+}
+
+.control-current-review strong {
+  font-size: 9px;
+}
+
+.control-current-review em {
+  margin-top: 2px;
+  font-size: 7.8px;
+  font-style: normal;
+  line-height: 1.4;
+}
+
+.control-current-review.approved {
+  border-color: #b9dbc6;
+  background: #f0faf4;
+  color: #176a3b;
+}
+
+.control-current-review.approved > i {
+  background: #dff4e7;
+}
+
+.control-current-review.changes {
+  border-color: #e4c2c4;
+  background: #fff4f4;
+  color: #96343a;
+}
+
+.control-current-review.changes > i {
+  background: #fce2e3;
+}
+
 .control-actions button,
 .control-actions select,
 .merge-center-empty button,
@@ -5505,6 +5567,24 @@ pre.diff div {
   border-color: #e4d2af;
   background: #fff8e9;
   color: #976315;
+}
+
+.pr-status-approved {
+  border-color: #a9d8bb;
+  background: #eaf8ef;
+  color: #116b38;
+}
+
+.pr-status-changes {
+  border-color: #e4b7b7;
+  background: #fff1f1;
+  color: #a0393f;
+}
+
+.pr-status-syncing {
+  border-color: #cfd7d2;
+  background: #f3f6f4;
+  color: #65726a;
 }
 
 .pr-list-open {
