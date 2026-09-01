@@ -19,6 +19,8 @@ List<PullRequestSummary> parsePrivatePullRequestFeed(Object? source) {
     final updatedAt = rawItem['updatedAt'];
     final authorLogin = rawItem['authorLogin'];
     final requestedReviewers = rawItem['requestedReviewerLogins'];
+    final rawReviews = rawItem['reviews'] ?? const <Object>[];
+    final reviewSyncComplete = rawItem['reviewSyncComplete'] ?? false;
     final repositoryOwner = rawItem['owner'];
     final repositoryName = rawItem['repo'];
     if (number is! int ||
@@ -28,9 +30,30 @@ List<PullRequestSummary> parsePrivatePullRequestFeed(Object? source) {
         authorLogin is! String ||
         authorLogin.trim().isEmpty ||
         requestedReviewers is! List ||
-        requestedReviewers.any((reviewer) => reviewer is! String)) {
+        requestedReviewers.any((reviewer) => reviewer is! String) ||
+        rawReviews is! List ||
+        reviewSyncComplete is! bool) {
       throw const FormatException('Invalid pull request feed item.');
     }
+
+    final reviews = rawReviews.map((rawReview) {
+      if (rawReview is! Map ||
+          rawReview['login'] is! String ||
+          (rawReview['login'] as String).trim().isEmpty ||
+          rawReview['state'] is! String ||
+          !const {
+            'approved',
+            'changes_requested',
+            'commented',
+            'dismissed',
+          }.contains(rawReview['state'])) {
+        throw const FormatException('Invalid pull request review summary.');
+      }
+      return PullRequestReviewSummary(
+        login: (rawReview['login'] as String).trim(),
+        state: rawReview['state'] as String,
+      );
+    }).toList();
 
     return PullRequestSummary(
       repositoryOwner: repositoryOwner is String
@@ -42,6 +65,8 @@ List<PullRequestSummary> parsePrivatePullRequestFeed(Object? source) {
       updatedAt: DateTime.parse(updatedAt),
       authorLogin: authorLogin.trim(),
       requestedReviewerLogins: requestedReviewers.cast<String>(),
+      reviews: reviews,
+      reviewSyncComplete: reviewSyncComplete,
     );
   }).toList();
 }

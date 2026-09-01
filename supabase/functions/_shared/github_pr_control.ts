@@ -7,6 +7,17 @@ export type GateState =
 
 export type GitHubWriteAccess = "granted" | "missing" | "unknown";
 
+export function normalizeRepositoryPermission(permission: string): string {
+  switch (permission.toLowerCase()) {
+    case "write":
+      return "push";
+    case "read":
+      return "pull";
+    default:
+      return permission.toLowerCase();
+  }
+}
+
 export function canSubmitPullRequestReview(
   viewerLogin: string,
   authorLogin: string,
@@ -17,6 +28,56 @@ export function canSubmitPullRequestReview(
 ): boolean {
   return writeScopeGranted && permission !== "none" && pullState === "open" &&
     !merged && viewerLogin.toLowerCase() !== authorLogin.toLowerCase();
+}
+
+export function canRequestPullRequestReview(
+  permission: string,
+  writeScopeGranted: boolean,
+  pullState: string,
+  merged: boolean,
+): boolean {
+  return writeScopeGranted &&
+    ["push", "maintain", "admin"].includes(permission) &&
+    pullState === "open" && !merged;
+}
+
+export type GitHubReviewerCandidateInput = {
+  login: string;
+  avatar_url?: string | null;
+  type?: string | null;
+};
+
+export type GitHubReviewerCandidate = {
+  login: string;
+  avatarUrl: string | null;
+};
+
+export function normalizeReviewerCandidates(
+  collaborators: GitHubReviewerCandidateInput[],
+  viewerLogin: string,
+  authorLogin: string,
+): GitHubReviewerCandidate[] {
+  const excludedLogins = new Set([
+    viewerLogin.toLowerCase(),
+    authorLogin.toLowerCase(),
+  ]);
+  const candidates = new Map<string, GitHubReviewerCandidate>();
+  for (const collaborator of collaborators) {
+    const login = collaborator.login?.trim();
+    const key = login?.toLowerCase();
+    if (
+      !login || !key || collaborator.type === "Bot" || excludedLogins.has(key)
+    ) {
+      continue;
+    }
+    candidates.set(key, {
+      login,
+      avatarUrl: collaborator.avatar_url ?? null,
+    });
+  }
+  return [...candidates.values()].sort((left, right) =>
+    left.login.localeCompare(right.login)
+  );
 }
 
 export function githubWriteAccess(

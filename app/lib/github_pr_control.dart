@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:supabase/supabase.dart';
 
 import 'auth.dart';
+import 'adapters/code_host.dart';
 import 'github_pr_control_contract.dart';
+import 'github_workspace.dart';
 import 'supabase_client.dart';
 
 export 'github_pr_control_contract.dart';
@@ -107,6 +109,23 @@ class GitHubPullRequestControlClient {
     },
   );
 
+  Future<GitHubPullRequestActionResult> requestReviewers({
+    required String owner,
+    required String repo,
+    required int number,
+    required String expectedHeadSha,
+    required List<String> reviewerLogins,
+  }) => _action(
+    owner: owner,
+    repo: repo,
+    number: number,
+    body: {
+      'action': 'request_reviewers',
+      'expectedHeadSha': expectedHeadSha,
+      'reviewerLogins': reviewerLogins,
+    },
+  );
+
   Future<GitHubPullRequestActionResult> updateBranch({
     required String owner,
     required String repo,
@@ -156,8 +175,24 @@ class GitHubPullRequestControlClient {
     final key = _cacheKey(owner, repo, number);
     if (snapshot != null) {
       _cacheSnapshot(key, snapshot);
+      updateCachedGitHubWorkspacePullRequest(
+        owner: owner,
+        repo: repo,
+        number: number,
+        reviews: snapshot.reviews
+            .map(
+              (review) => PullRequestReviewSummary(
+                login: review.login,
+                state: review.state,
+              ),
+            )
+            .toList(),
+        removeFromQueue:
+            snapshot.pullRequest.merged || snapshot.pullRequest.state != 'open',
+      );
     } else {
       _snapshotCachedAt.remove(key);
+      invalidateGitHubWorkspaceCache();
     }
     return GitHubPullRequestActionResult(
       message: message,

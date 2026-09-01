@@ -687,6 +687,45 @@
   color: #19211c;
 }
 
+@media (min-width: 1241px) {
+  .main-content.review-main-content {
+    overflow: hidden;
+    padding-bottom: 34px;
+  }
+
+  .review-layout {
+    height: 100%;
+    min-height: 0;
+    align-items: stretch;
+  }
+
+  .review-layout .review-workspace {
+    height: 100%;
+    min-height: 0;
+    padding-right: 10px;
+    padding-bottom: 62px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+
+  .pull-request-control {
+    position: static;
+    top: auto;
+    height: 100%;
+    max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+
+  .pull-request-control .merge-center-header {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+}
+
 .merge-center-header {
   display: flex;
   min-height: 62px;
@@ -1343,6 +1382,68 @@ a.gate-item:hover {
   gap: 7px;
 }
 
+.review-action-row-single {
+  grid-template-columns: 1fr;
+}
+
+.control-current-review {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 9px;
+  padding: 9px;
+  border: 1px solid;
+  border-radius: 6px;
+}
+
+.control-current-review > i {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 6px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 800;
+}
+
+.control-current-review strong,
+.control-current-review em {
+  display: block;
+}
+
+.control-current-review strong {
+  font-size: 9px;
+}
+
+.control-current-review em {
+  margin-top: 2px;
+  font-size: 7.8px;
+  font-style: normal;
+  line-height: 1.4;
+}
+
+.control-current-review.approved {
+  border-color: #b9dbc6;
+  background: #f0faf4;
+  color: #176a3b;
+}
+
+.control-current-review.approved > i {
+  background: #dff4e7;
+}
+
+.control-current-review.changes {
+  border-color: #e4c2c4;
+  background: #fff4f4;
+  color: #96343a;
+}
+
+.control-current-review.changes > i {
+  background: #fce2e3;
+}
+
 .control-actions button,
 .control-actions select,
 .merge-center-empty button,
@@ -1464,6 +1565,200 @@ a.gate-item:hover {
   color: #7b867e;
   font-size: 7.8px;
   line-height: 1.45;
+}
+
+.reviewer-request-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid #dce3de;
+  border-radius: 7px;
+  background: #f8faf8;
+}
+
+.reviewer-request-summary p,
+.reviewer-request-summary strong,
+.reviewer-request-summary em {
+  display: block;
+  min-width: 0;
+  margin: 0;
+}
+
+.reviewer-request-summary strong {
+  color: #27322a;
+  font-size: 9px;
+}
+
+.reviewer-request-summary em {
+  margin-top: 2px;
+  color: #7b867f;
+  font-size: 7.8px;
+  font-style: normal;
+}
+
+.reviewer-request-summary button {
+  min-height: 31px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+.reviewer-picker {
+  overflow: hidden;
+  border: 1px solid #cfd8d1;
+  border-radius: 7px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgb(34 51 39 / 10%);
+}
+
+.reviewer-search {
+  display: block;
+  padding: 9px;
+  border-bottom: 1px solid #e2e7e3;
+  background: #f7f9f7;
+}
+
+.reviewer-search span {
+  display: block;
+  margin-bottom: 5px;
+  color: #69756d;
+  font-size: 7.5px;
+  font-weight: 720;
+}
+
+.reviewer-search input {
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid #cbd4cd;
+  border-radius: 5px;
+  outline: none;
+  background: #ffffff;
+  color: #263129;
+  font: inherit;
+  font-size: 9px;
+}
+
+.reviewer-search input:focus {
+  border-color: #1683e5;
+  box-shadow: 0 0 0 2px rgb(22 131 229 / 13%);
+}
+
+.reviewer-options {
+  max-height: 222px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.reviewer-option {
+  position: relative;
+  display: grid;
+  min-height: 45px;
+  grid-template-columns: 27px minmax(0, 1fr) 19px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.reviewer-option:hover {
+  background: #f1f5f2;
+}
+
+.reviewer-option:has(input:focus-visible) {
+  outline: 2px solid #1683e5;
+  outline-offset: -2px;
+}
+
+.reviewer-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.reviewer-option span,
+.reviewer-option strong,
+.reviewer-option em {
+  display: block;
+  min-width: 0;
+}
+
+.reviewer-option strong {
+  overflow: hidden;
+  color: #263129;
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reviewer-option em {
+  margin-top: 2px;
+  color: #7c8880;
+  font-size: 7.8px;
+  font-style: normal;
+}
+
+.reviewer-option > i {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border: 1px solid #c7d0c9;
+  border-radius: 5px;
+  color: transparent;
+  font-size: 9px;
+  font-style: normal;
+}
+
+.reviewer-option:has(input:checked) {
+  background: #edf6fd;
+}
+
+.reviewer-option:has(input:checked) > i {
+  border-color: #1683e5;
+  background: #1683e5;
+  color: #ffffff;
+}
+
+.reviewer-option-pending {
+  cursor: default;
+  opacity: 0.68;
+}
+
+.reviewer-picker-empty {
+  margin: 0;
+  padding: 20px 12px;
+  color: #7b867f;
+  font-size: 8.5px;
+  text-align: center;
+}
+
+.reviewer-picker-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  border-top: 1px solid #e2e7e3;
+  background: #f7f9f7;
+}
+
+.reviewer-picker-footer > span {
+  color: #7b867f;
+  font-size: 7.8px;
+  font-weight: 650;
+}
+
+.reviewer-picker-footer > div {
+  display: flex;
+  gap: 5px;
+}
+
+.reviewer-picker-footer button {
+  min-height: 31px;
+  padding: 0 10px;
 }
 
 .merge-method-picker {
@@ -5502,6 +5797,24 @@ pre.diff div {
   border-color: #e4d2af;
   background: #fff8e9;
   color: #976315;
+}
+
+.pr-status-approved {
+  border-color: #a9d8bb;
+  background: #eaf8ef;
+  color: #116b38;
+}
+
+.pr-status-changes {
+  border-color: #e4b7b7;
+  background: #fff1f1;
+  color: #a0393f;
+}
+
+.pr-status-syncing {
+  border-color: #cfd7d2;
+  background: #f3f6f4;
+  color: #65726a;
 }
 
 .pr-list-open {

@@ -33,6 +33,7 @@ void main() {
           'writeAccess': 'unknown',
           'writeScopeGranted': true,
           'canReview': true,
+          'canRequestReview': true,
           'canMerge': true,
           'canUpdateBranch': true,
         },
@@ -56,6 +57,12 @@ void main() {
           },
         ],
         'requestedReviewers': [],
+        'assignableReviewers': [
+          {
+            'login': 'second-reviewer',
+            'avatarUrl': 'https://avatars.example.test/second-reviewer',
+          },
+        ],
         'reviewRequirements': {
           'requiredApprovals': 1,
           'approvalCount': 1,
@@ -83,6 +90,8 @@ void main() {
 
     expect(snapshot.pullRequest.number, 42);
     expect(snapshot.viewer.canMerge, isTrue);
+    expect(snapshot.viewer.canRequestReview, isTrue);
+    expect(snapshot.assignableReviewers.single.login, 'second-reviewer');
     expect(snapshot.viewer.writeAccess, GitHubWriteAccess.unknown);
     expect(snapshot.gates.single.state, GitHubGateState.success);
     expect(snapshot.reviews.single.state, 'approved');
@@ -105,6 +114,43 @@ void main() {
     expect(snapshot.nextUpstackPullRequest?.number, 12);
   });
 
+  test('finds the signed-in viewer latest review case-insensitively', () {
+    final source = _minimalSnapshot();
+    (source['snapshot'] as Map)['reviews'] = [
+      {
+        'login': 'Reviewer',
+        'avatarUrl': null,
+        'state': 'approved',
+        'submittedAt': '2026-08-31T10:01:00Z',
+      },
+    ];
+
+    final snapshot = parseGitHubPullRequestSnapshot(source);
+
+    expect(snapshot.viewerReview?.state, 'approved');
+    expect(snapshot.viewerReviewRequested, isFalse);
+  });
+
+  test('distinguishes a re-review request from an existing decision', () {
+    final source = _minimalSnapshot();
+    (source['snapshot'] as Map)['reviews'] = [
+      {
+        'login': 'reviewer',
+        'avatarUrl': null,
+        'state': 'approved',
+        'submittedAt': '2026-08-31T10:01:00Z',
+      },
+    ];
+    (source['snapshot'] as Map)['requestedReviewers'] = [
+      {'login': 'Reviewer', 'avatarUrl': null},
+    ];
+
+    final snapshot = parseGitHubPullRequestSnapshot(source);
+
+    expect(snapshot.viewerReview?.state, 'approved');
+    expect(snapshot.viewerReviewRequested, isTrue);
+  });
+
   test('rejects unknown gate states', () {
     final invalid = _minimalSnapshot();
     (invalid['snapshot'] as Map)['gates'] = [
@@ -120,6 +166,19 @@ void main() {
       () => parseGitHubPullRequestSnapshot(invalid),
       throwsFormatException,
     );
+  });
+
+  test('accepts snapshots from an older reviewer contract', () {
+    final source = _minimalSnapshot();
+    final snapshotSource = source['snapshot'] as Map;
+    final viewer = snapshotSource['viewer'] as Map;
+    viewer.remove('canRequestReview');
+    snapshotSource.remove('assignableReviewers');
+
+    final snapshot = parseGitHubPullRequestSnapshot(source);
+
+    expect(snapshot.viewer.canRequestReview, isFalse);
+    expect(snapshot.assignableReviewers, isEmpty);
   });
 }
 
@@ -153,6 +212,7 @@ Map<String, Object> _minimalSnapshot() => {
       'writeAccess': 'missing',
       'writeScopeGranted': false,
       'canReview': false,
+      'canRequestReview': false,
       'canMerge': false,
       'canUpdateBranch': false,
     },
@@ -160,6 +220,7 @@ Map<String, Object> _minimalSnapshot() => {
     'gateRequirementsKnown': false,
     'reviews': <Object>[],
     'requestedReviewers': <Object>[],
+    'assignableReviewers': <Object>[],
     'reviewRequirements': {
       'requiredApprovals': null,
       'approvalCount': 0,

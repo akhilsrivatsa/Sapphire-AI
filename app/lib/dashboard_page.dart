@@ -393,11 +393,7 @@ class DashboardPage {
         return _pullRequests;
       case _PrFilter.needsReview:
         return _pullRequests
-            .where(
-              (pr) => pr.requestedReviewerLogins.any(
-                (login) => login.toLowerCase() == _username?.toLowerCase(),
-              ),
-            )
+            .where((pr) => pr.needsReviewFrom(_username))
             .toList();
       case _PrFilter.submitted:
         return _pullRequests
@@ -536,12 +532,8 @@ class DashboardPage {
           returnOwner: _effectiveWorkspaceOwner,
         );
         final reviewerCount = pr.requestedReviewerLogins.length;
-        final reviewState = reviewerCount == 0
-            ? 'Awaiting reviewer'
-            : 'Review requested';
-        final reviewStateClass = reviewerCount == 0
-            ? 'pr-status-unassigned'
-            : 'pr-status-requested';
+        final reviewState = _reviewStateLabel(pr);
+        final reviewStateClass = _reviewStateClass(pr);
         buffer.writeln(
           '<a class="pr-list-item" href="${_escapeHtml(target.toString())}">'
           '<span class="pr-list-glyph" aria-hidden="true"><i></i></span>'
@@ -555,7 +547,7 @@ class DashboardPage {
           '<span>${_escapeHtml(pr.authorLogin)}</span>'
           '${workspaceScope == WorkspaceScope.repository ? '' : '<i></i><span class="pr-repository">${_escapeHtml('$prOwner/$prRepo')}</span>'}'
           '<i></i>'
-          '<span>${_reviewerLabel(reviewerCount)}</span>'
+          '<span>${_escapeHtml(_reviewActivityLabel(pr, reviewerCount))}</span>'
           '<i></i>'
           '<span>Updated ${_timeAgo(pr.updatedAt)}</span>'
           '</span>'
@@ -746,6 +738,48 @@ class DashboardPage {
     1 => '1 reviewer requested',
     _ => '$count reviewers requested',
   };
+
+  String _reviewActivityLabel(PullRequestSummary pr, int reviewerCount) {
+    if (!pr.reviewSyncComplete) return 'Review status syncing';
+    if (pr.changesRequestedCount > 0) {
+      return pr.changesRequestedCount == 1
+          ? '1 change request'
+          : '${pr.changesRequestedCount} change requests';
+    }
+    if (pr.needsReviewFrom(_username)) return _reviewerLabel(reviewerCount);
+    if (pr.approvalCount > 0) {
+      return pr.approvalCount == 1
+          ? '1 approval'
+          : '${pr.approvalCount} approvals';
+    }
+    return _reviewerLabel(reviewerCount);
+  }
+
+  String _reviewStateLabel(PullRequestSummary pr) {
+    if (!pr.reviewSyncComplete) return 'Syncing reviews';
+    if (pr.changesRequestedCount > 0) return 'Changes requested';
+    if (pr.needsReviewFrom(_username)) return 'Your review requested';
+    if (pr.approvalCount > 0) {
+      return pr.reviewBy(_username)?.state == 'approved'
+          ? 'Approved by you'
+          : pr.approvalCount == 1
+          ? '1 approval'
+          : '${pr.approvalCount} approvals';
+    }
+    return pr.requestedReviewerLogins.isEmpty
+        ? 'Awaiting reviewer'
+        : 'Review requested';
+  }
+
+  String _reviewStateClass(PullRequestSummary pr) {
+    if (!pr.reviewSyncComplete) return 'pr-status-syncing';
+    if (pr.changesRequestedCount > 0) return 'pr-status-changes';
+    if (pr.needsReviewFrom(_username)) return 'pr-status-requested';
+    if (pr.approvalCount > 0) return 'pr-status-approved';
+    return pr.requestedReviewerLogins.isEmpty
+        ? 'pr-status-unassigned'
+        : 'pr-status-requested';
+  }
 
   String _repositoryPickerHtml({bool compact = false}) {
     final compactClass = compact ? ' repository-picker-compact' : '';

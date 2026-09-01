@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:supabase/supabase.dart';
 
 import 'auth.dart';
+import 'adapters/code_host.dart';
 import 'github_workspace_contract.dart';
 import 'supabase_client.dart';
 
@@ -75,6 +76,59 @@ GitHubWorkspace? get cachedGitHubWorkspace {
 
 void invalidateGitHubWorkspaceCache() {
   _workspaceCachedAt = null;
+}
+
+/// Applies a mutation response to the in-memory queue before marking it stale.
+/// Back navigation can therefore render the new GitHub state immediately while
+/// the next dashboard load still revalidates the complete workspace.
+void updateCachedGitHubWorkspacePullRequest({
+  required String owner,
+  required String repo,
+  required int number,
+  required List<PullRequestReviewSummary> reviews,
+  required bool removeFromQueue,
+}) {
+  final workspace = _cachedWorkspace;
+  if (workspace == null) {
+    invalidateGitHubWorkspaceCache();
+    return;
+  }
+  final updatedPullRequests = <PullRequestSummary>[];
+  for (final pullRequest in workspace.pullRequests) {
+    final matches =
+        pullRequest.number == number &&
+        pullRequest.repositoryOwner?.toLowerCase() == owner.toLowerCase() &&
+        pullRequest.repositoryName?.toLowerCase() == repo.toLowerCase();
+    if (!matches) {
+      updatedPullRequests.add(pullRequest);
+      continue;
+    }
+    if (removeFromQueue) continue;
+    updatedPullRequests.add(
+      PullRequestSummary(
+        repositoryOwner: pullRequest.repositoryOwner,
+        repositoryName: pullRequest.repositoryName,
+        number: pullRequest.number,
+        title: pullRequest.title,
+        updatedAt: DateTime.now().toUtc(),
+        authorLogin: pullRequest.authorLogin,
+        requestedReviewerLogins: pullRequest.requestedReviewerLogins,
+        reviews: List.unmodifiable(reviews),
+        reviewSyncComplete: true,
+      ),
+    );
+  }
+  _cachedWorkspace = GitHubWorkspace(
+    viewerLogin: workspace.viewerLogin,
+    grantedScopes: workspace.grantedScopes,
+    oauthScopeMetadataAvailable: workspace.oauthScopeMetadataAvailable,
+    installUrl: workspace.installUrl,
+    accounts: workspace.accounts,
+    repositories: workspace.repositories,
+    pullRequests: List.unmodifiable(updatedPullRequests),
+    warnings: workspace.warnings,
+  );
+  invalidateGitHubWorkspaceCache();
 }
 
 bool _workspaceCacheIsFresh(String? userId) {
