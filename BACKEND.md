@@ -191,6 +191,63 @@ Explains one selected block of a diff, on demand — the primary "understand thi
 - The system instruction explicitly guards against risk-inflation ("most code is low risk... don't inflate risk to seem thorough") — live-verified under Groq that this doesn't over-suppress real signal: correctly rated a trivial string-interpolation function "low" and a genuine time-of-check-to-time-of-use race condition "high", naming the exact mechanism in the reason. A subtler case (a cache that clears entirely on overflow instead of evicting) came back "low" where a stricter reviewer might call it "medium" — real model-calibration behavior, not a code bug, worth knowing about rather than assuming the label is always exactly right.
 - Live-verified against real Gemini calls, and against real Groq calls including the exact large file that failed before the windowing fix.
 
+## Review intelligence contracts needed by the frontend
+
+The frontend now exposes compact, clearly marked integration points for the
+following data. These surfaces must remain labeled `Needs backend data` until
+the corresponding response is live. Do not fill them with fixtures in
+production.
+
+### Recent branches
+
+Repository and workspace queues need recently pushed branches that do not yet
+have an open PR. The response should include:
+
+```json
+{
+  "branches": [{
+    "owner": "org",
+    "repo": "service",
+    "ref": "feature/ref",
+    "headSha": "40-character SHA",
+    "baseRef": "master",
+    "pushedAt": "ISO-8601 timestamp",
+    "actor": { "login": "user", "avatarUrl": "https://..." },
+    "compareUrl": "https://github.com/.../compare/...",
+    "pullRequestNumber": null
+  }]
+}
+```
+
+Exclude default branches and branches with an open PR. Apply the same GitHub
+App installation boundary as the workspace repository list.
+
+### Pull request conversations
+
+The `Discussion` tab needs GitHub review comments, issue comments, replies, and
+thread resolution state. Each thread needs a stable id, author, body, creation
+and update timestamps, file path and line/side when applicable, reply list,
+resolution state, resolver, and the GitHub URL. The read response must preserve
+GitHub ordering. Future writes must use the signed-in user's token so GitHub
+attributes comments and resolutions to the human reviewer.
+
+### Authored test plans
+
+The `Validation` tab needs a PR-scoped plan with ordered steps. Each step needs
+a stable id, title, instructions, expected result, source (`author`, `agent`,
+or `repository`), related files, status, and optional check or annotation ids.
+GitHub check annotations should include path, line range, severity, message,
+and details URL. Generated plans must be labeled as generated and must never be
+presented as executed results.
+
+### Agent session feed
+
+The workspace rail needs an aggregate feed keyed by installation and reviewer.
+Each item needs session id, repository, PR number when present, agent/model,
+status, started/finished timestamps, concise outcome, changed-file count, and
+the captured-context record ids already stored by Phase 11. Access must follow
+the same repository authorization boundary as every other workspace feed.
+
 ## Public REST calls the frontend makes directly (no Edge Function involved)
 
 For public repos, straight from the browser, unauthenticated:

@@ -19,6 +19,7 @@ import 'models.dart';
 import 'navigation_routes.dart';
 import 'persistence.dart';
 import 'reviewer_identity.dart';
+import 'review_workspace.dart';
 import 'selection_target.dart';
 import 'supabase_client.dart';
 import 'trial_entitlement.dart';
@@ -136,6 +137,7 @@ class ReviewPage {
   bool _showMergeConfirmation = false;
   String? _selectedMergeMethod;
   GitHubStackPullRequest? _nextStackPullRequestAfterMerge;
+  ReviewWorkspaceTab _workspaceTab = ReviewWorkspaceTab.files;
 
   ReviewPage({
     required this.owner,
@@ -569,7 +571,12 @@ class ReviewPage {
     buffer.writeln('<main class="main-content review-main-content">');
     buffer.writeln('<div class="review-layout">');
     buffer.writeln('<div class="review-workspace">');
-    buffer.writeln(_renderReviewToolbar(visibleSections));
+    buffer.writeln(_renderReviewToolbar());
+    buffer.writeln(
+      '<section id="review-panel-files" class="review-tab-panel review-files-panel" '
+      'data-review-panel="files" ${_workspaceTab == ReviewWorkspaceTab.files ? '' : 'hidden'}>',
+    );
+    buffer.writeln(_renderContextFilters());
 
     // Group files by folder (everything before the last "/") so related
     // files sit together and can be collapsed as one unit — the point is
@@ -634,6 +641,18 @@ class ReviewPage {
       buffer.writeln('</div>'); // folder-group-body
       buffer.writeln('</div>'); // folder-group
     }
+    buffer.writeln('</section>'); // review-panel-files
+    buffer.writeln(_renderChangeMapPanel());
+    buffer.writeln(
+      '<section id="review-panel-discussion" class="review-tab-panel" '
+      'data-review-panel="discussion" ${_workspaceTab == ReviewWorkspaceTab.discussion ? '' : 'hidden'}>'
+      '${_renderDiscussionContent()}</section>',
+    );
+    buffer.writeln(
+      '<section id="review-panel-validation" class="review-tab-panel" '
+      'data-review-panel="validation" ${_workspaceTab == ReviewWorkspaceTab.validation ? '' : 'hidden'}>'
+      '${_renderValidationContent()}</section>',
+    );
     buffer.writeln('</div>'); // review-workspace
     buffer.writeln(_renderPullRequestControl());
     buffer.writeln('</div>'); // review-layout
@@ -660,6 +679,7 @@ class ReviewPage {
     _attachAgentContextListeners();
     _attachExplainListeners();
     _attachFilterListeners();
+    _attachWorkspaceTabListeners();
     _attachReviewerAccountListeners();
     _attachPullRequestControlListeners();
     _attachFileTrackingListeners();
@@ -1217,6 +1237,7 @@ class ReviewPage {
     } finally {
       _pullRequestControlLoading = false;
       _refreshPullRequestControlSurface();
+      _refreshReviewIntelligenceSurfaces();
     }
   }
 
@@ -1575,33 +1596,268 @@ class ReviewPage {
   }
 
   /// Renders the queue heading and filters used to focus agent-backed work.
-  String _renderReviewToolbar(List<Section> visibleSections) {
+  String _renderReviewToolbar() {
+    final snapshot = _pullRequestSnapshot;
+    final title = snapshot?.pullRequest.title ?? 'Pull request #$prNumber';
+    final fileCount = _filePathsFor(_sections).length;
+    final arcCount = buildReviewChangeArcs(
+      _sections,
+      _agentContextBySectionId,
+    ).length;
+    final discussionCount = snapshot == null
+        ? 0
+        : snapshot.reviews.length + snapshot.requestedReviewers.length;
+    final validationCount = snapshot?.gates.length ?? 0;
     final buffer = StringBuffer();
-    buffer.writeln('<header class="review-toolbar">');
-    buffer.writeln('<div class="review-heading">');
-    buffer.writeln('<span class="review-eyebrow">Pull request review</span>');
-    buffer.writeln('<h1>Review queue</h1>');
     buffer.writeln(
-      '<p>${visibleSections.length} of ${_sections.length} sections shown. '
-      'Agent context is available for ${_agentContextBySectionId.length}.</p>',
+      '<header id="review-workspace-header" class="review-toolbar review-workspace-header">',
+    );
+    buffer.writeln('<div class="review-heading review-identity-heading">');
+    buffer.writeln(
+      '<span class="review-eyebrow">${_escapeHtml('$owner/$repo')} <i></i> #$prNumber</span>',
+    );
+    buffer.writeln('<h1 id="review-pr-title">${_escapeHtml(title)}</h1>');
+    buffer.writeln(
+      '<p>$fileCount changed ${fileCount == 1 ? 'file' : 'files'} <i></i> '
+      '${_sections.length} review sections <i></i> '
+      '${_agentContextBySectionId.length} with agent context</p>',
     );
     buffer.writeln('</div>');
-    if (_agentContextBySectionId.isNotEmpty) {
+    buffer.writeln(
+      '<nav class="review-workspace-tabs" role="tablist" aria-label="Pull request views">',
+    );
+    for (final tab in ReviewWorkspaceTab.values) {
+      final selected = tab == _workspaceTab;
+      final count = switch (tab) {
+        ReviewWorkspaceTab.changeMap => arcCount,
+        ReviewWorkspaceTab.files => fileCount,
+        ReviewWorkspaceTab.discussion => discussionCount,
+        ReviewWorkspaceTab.validation => validationCount,
+      };
       buffer.writeln(
-        '<div class="context-filters" role="group" aria-label="Filter review sections">',
+        '<button class="review-workspace-tab${selected ? ' review-workspace-tab-active' : ''}" '
+        'type="button" role="tab" data-review-tab="${tab.value}" '
+        'aria-selected="$selected" tabindex="${selected ? '0' : '-1'}">'
+        '<span>${tab.label}</span><b data-tab-count="${tab.value}">$count</b></button>',
       );
-      for (final filter in AgentContextFilter.values) {
-        final selected = filter == _agentContextFilter;
-        buffer.writeln(
-          '<button class="context-filter${selected ? ' context-filter-active' : ''}" '
-          'data-filter="${filter.value}" aria-pressed="$selected">${filter.label}</button>',
-        );
-      }
-      buffer.writeln('</div>');
     }
+    buffer.writeln('</nav>');
     buffer.writeln('</header>');
     return buffer.toString();
   }
+
+  String _renderContextFilters() {
+    if (_agentContextBySectionId.isEmpty) return '';
+    final buffer = StringBuffer(
+      '<div class="review-files-toolbar"><span>Review focus</span>'
+      '<div class="context-filters" role="group" aria-label="Filter review sections">',
+    );
+    for (final filter in AgentContextFilter.values) {
+      final selected = filter == _agentContextFilter;
+      buffer.writeln(
+        '<button class="context-filter${selected ? ' context-filter-active' : ''}" '
+        'data-filter="${filter.value}" aria-pressed="$selected">${filter.label}</button>',
+      );
+    }
+    buffer.writeln('</div></div>');
+    return buffer.toString();
+  }
+
+  String _renderChangeMapPanel() {
+    final arcs = buildReviewChangeArcs(_sections, _agentContextBySectionId);
+    final resolved = _sections
+        .where((section) => section.status != null)
+        .length;
+    final disagreements = _agentContextBySectionId.values
+        .where((context) => context.disagreementDetected)
+        .length;
+    final filePaths = _filePathsFor(_sections);
+    final buffer = StringBuffer(
+      '<section id="review-panel-change-map" class="review-tab-panel" '
+      'data-review-panel="change-map" ${_workspaceTab == ReviewWorkspaceTab.changeMap ? '' : 'hidden'}>',
+    );
+    buffer.writeln(
+      '<div class="review-panel-heading"><div><span class="review-panel-kicker">Change intelligence</span>'
+      '<h2>A review plan shaped around the code</h2>'
+      '<p>Related files are grouped into review arcs, with agent evidence and human decisions kept visible.</p></div>'
+      '<span class="live-data-pill"><i></i>Derived live</span></div>',
+    );
+    buffer.writeln(
+      '<div class="change-map-metrics">'
+      '<div><span>Review arcs</span><strong>${arcs.length}</strong><small>Grouped by code area</small></div>'
+      '<div><span>Decisions</span><strong>$resolved/${_sections.length}</strong><small>Section progress</small></div>'
+      '<div><span>Agent context</span><strong>${_agentContextBySectionId.length}</strong><small>Captured sections</small></div>'
+      '<div><span>Disagreements</span><strong>$disagreements</strong><small>Need human attention</small></div>'
+      '</div>',
+    );
+    buffer.writeln('<div class="change-arc-list">');
+    for (var index = 0; index < arcs.length; index++) {
+      final arc = arcs[index];
+      final complete = arc.pendingCount == 0;
+      final attention = arc.disagreementCount > 0;
+      final stateClass = attention
+          ? ' change-arc-attention'
+          : complete
+          ? ' change-arc-complete'
+          : '';
+      final summary =
+          arc.outcomeSummary ??
+          'Review ${arc.sectionCount} related ${arc.sectionCount == 1 ? 'section' : 'sections'} across ${arc.filePaths.length} ${arc.filePaths.length == 1 ? 'file' : 'files'}.';
+      buffer.writeln(
+        '<article class="change-arc$stateClass">'
+        '<div class="change-arc-index"><span>${index + 1}</span><i></i></div>'
+        '<div class="change-arc-body"><div class="change-arc-heading">'
+        '<div><small>Arc ${index + 1} of ${arcs.length}</small><h3>${_escapeHtml(arc.title)}</h3></div>'
+        '<span>${complete ? 'Reviewed' : '${arc.pendingCount} pending'}</span></div>'
+        '<p>${_escapeHtml(summary)}</p>'
+        '<div class="change-arc-signals"><span>${arc.agentContextCount} agent-backed</span>'
+        '${attention ? '<span class="change-arc-warning">${arc.disagreementCount} disagreement</span>' : ''}'
+        '<span>${arc.sectionCount} sections</span></div>'
+        '<div class="change-arc-files">',
+      );
+      for (final path in arc.filePaths) {
+        final fileIndex = filePaths.indexOf(path);
+        buffer.writeln(
+          '<button type="button" data-open-review-file="$fileIndex">'
+          '<span>${_escapeHtml(path)}</span><i aria-hidden="true">&rarr;</i></button>',
+        );
+      }
+      buffer.writeln('</div></div></article>');
+    }
+    buffer.writeln('</div></section>');
+    return buffer.toString();
+  }
+
+  String _renderDiscussionContent() {
+    final snapshot = _pullRequestSnapshot;
+    final buffer = StringBuffer(
+      '<div class="review-panel-heading"><div><span class="review-panel-kicker">Decision record</span>'
+      '<h2>Discussion and review activity</h2>'
+      '<p>Human decisions and pending review requests stay aligned with GitHub.</p></div>'
+      '<span class="live-data-pill"><i></i>GitHub live</span></div>',
+    );
+    buffer.writeln(
+      _backendDataNote(
+        'Conversation threads',
+        'Inline comments, replies, and resolved-thread state.',
+      ),
+    );
+    if (snapshot == null) {
+      buffer.writeln(
+        '<div class="review-live-empty"><span class="spinner-small"></span>'
+        '<p><strong>Syncing review activity</strong><em>GitHub decisions will appear here.</em></p></div>',
+      );
+      return buffer.toString();
+    }
+    final reviewedLogins = snapshot.reviews
+        .map((review) => review.login.toLowerCase())
+        .toSet();
+    final activityCount =
+        snapshot.reviews.length +
+        snapshot.requestedReviewers
+            .where(
+              (reviewer) =>
+                  !reviewedLogins.contains(reviewer.login.toLowerCase()),
+            )
+            .length;
+    buffer.writeln(
+      '<div class="discussion-summary"><strong>$activityCount</strong>'
+      '<span>${activityCount == 1 ? 'active reviewer' : 'active reviewers'}</span>'
+      '<small>${snapshot.reviewRequirements.approvalCount} approved</small></div>',
+    );
+    if (activityCount == 0) {
+      buffer.writeln(
+        '<div class="review-live-empty"><p><strong>No review activity yet</strong>'
+        '<em>Request a reviewer from the GitHub control rail.</em></p></div>',
+      );
+      return buffer.toString();
+    }
+    buffer.writeln('<div class="discussion-list">');
+    for (final review in snapshot.reviews) {
+      buffer.writeln(
+        '<article>${_reviewerAvatar(review.login, review.avatarUrl)}<div>'
+        '<span>${_escapeHtml(review.login)}</span><strong>${_reviewStateLabel(review.state)}</strong>'
+        '<small>${review.submittedAt == null ? 'Submitted on GitHub' : _relativeTime(review.submittedAt!)}</small>'
+        '</div><i class="review-state-${_escapeHtml(review.state)}"></i></article>',
+      );
+    }
+    for (final reviewer in snapshot.requestedReviewers) {
+      if (reviewedLogins.contains(reviewer.login.toLowerCase())) continue;
+      buffer.writeln(
+        '<article>${_reviewerAvatar(reviewer.login, reviewer.avatarUrl)}<div>'
+        '<span>${_escapeHtml(reviewer.login)}</span><strong>Review requested</strong>'
+        '<small>Waiting for a decision</small></div><i class="review-state-pending"></i></article>',
+      );
+    }
+    buffer.writeln('</div>');
+    return buffer.toString();
+  }
+
+  String _renderValidationContent() {
+    final snapshot = _pullRequestSnapshot;
+    final surfaces = inferValidationSurfaces(_filePathsFor(_sections));
+    final buffer = StringBuffer(
+      '<div class="review-panel-heading"><div><span class="review-panel-kicker">Release confidence</span>'
+      '<h2>Validation plan and live gates</h2>'
+      '<p>Connect changed surfaces to the checks and evidence needed before merge.</p></div>'
+      '<span class="live-data-pill"><i></i>GitHub live</span></div>',
+    );
+    buffer.writeln(
+      _backendDataNote(
+        'Authored test plan',
+        'Structured manual steps, expected results, and CI annotations.',
+      ),
+    );
+    buffer.writeln(
+      '<section class="validation-section"><div class="validation-heading"><h3>Changed surfaces</h3><span>${surfaces.length}</span></div>',
+    );
+    buffer.writeln('<div class="validation-surface-grid">');
+    for (final surface in surfaces) {
+      buffer.writeln(
+        '<article><div class="validation-surface-mark${surface.hasDirectTestChanges ? ' validation-surface-tested' : ''}"></div>'
+        '<div><strong>${_escapeHtml(surface.label)}</strong><p>${_escapeHtml(surface.detail)}</p>'
+        '<small>${surface.fileCount} changed ${surface.fileCount == 1 ? 'file' : 'files'}${surface.hasDirectTestChanges ? ' · test changes detected' : ''}</small></div></article>',
+      );
+    }
+    buffer.writeln('</div></section>');
+    buffer.writeln(
+      '<section class="validation-section"><div class="validation-heading"><h3>Automated checks</h3><span>${snapshot?.gates.length ?? 0}</span></div>',
+    );
+    if (snapshot == null) {
+      buffer.writeln(
+        '<div class="review-live-empty"><span class="spinner-small"></span>'
+        '<p><strong>Syncing checks</strong><em>GitHub gates will appear here.</em></p></div>',
+      );
+    } else if (snapshot.gates.isEmpty) {
+      buffer.writeln(
+        '<div class="review-live-empty"><p><strong>No checks reported</strong>'
+        '<em>This commit has no visible GitHub checks yet.</em></p></div>',
+      );
+    } else {
+      buffer.writeln('<div class="validation-check-list">');
+      for (final gate in snapshot.gates) {
+        final content =
+            '<i class="gate-icon gate-${gate.state.name}"></i><span>'
+            '<strong>${_escapeHtml(gate.name)}</strong>'
+            '<small>${_escapeHtml(gate.description ?? gate.state.name)}</small></span>'
+            '${gate.required == true ? '<b>Required</b>' : ''}';
+        if (gate.detailsUrl == null) {
+          buffer.writeln('<div>$content</div>');
+        } else {
+          buffer.writeln(
+            '<a href="${_escapeHtml(gate.detailsUrl!)}" target="_blank" rel="noopener">$content</a>',
+          );
+        }
+      }
+      buffer.writeln('</div>');
+    }
+    buffer.writeln('</section>');
+    return buffer.toString();
+  }
+
+  String _backendDataNote(String title, String detail) =>
+      '<div class="backend-data-note"><span>Needs backend data</span>'
+      '<p><strong>${_escapeHtml(title)}</strong><em>${_escapeHtml(detail)}</em></p></div>';
 
   /// Builds a small colored badge summarizing a group of sections: green
   /// "Done" once every one of them has a decision, red "N left" if any of
@@ -2384,7 +2640,118 @@ class ReviewPage {
         }).toJS,
       );
     }
+  }
 
+  void _attachWorkspaceTabListeners() {
+    final buttons = outputElement.querySelectorAll('button[data-review-tab]');
+    for (var i = 0; i < buttons.length; i++) {
+      final button = buttons.item(i) as web.HTMLButtonElement;
+      final tab = ReviewWorkspaceTabDetails.fromValue(
+        button.getAttribute('data-review-tab') ?? '',
+      );
+      button.addEventListener(
+        'click',
+        ((web.Event _) => _showWorkspaceTab(tab)).toJS,
+      );
+      button.addEventListener(
+        'keydown',
+        ((web.Event event) {
+          final keyboardEvent = event as web.KeyboardEvent;
+          if (keyboardEvent.key != 'ArrowLeft' &&
+              keyboardEvent.key != 'ArrowRight') {
+            return;
+          }
+          keyboardEvent.preventDefault();
+          final delta = keyboardEvent.key == 'ArrowRight' ? 1 : -1;
+          final next = (i + delta + buttons.length) % buttons.length;
+          (buttons.item(next) as web.HTMLButtonElement).click();
+        }).toJS,
+      );
+    }
+
+    final fileButtons = outputElement.querySelectorAll(
+      'button[data-open-review-file]',
+    );
+    for (var i = 0; i < fileButtons.length; i++) {
+      final button = fileButtons.item(i) as web.HTMLButtonElement;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          final fileIndex = int.tryParse(
+            button.getAttribute('data-open-review-file') ?? '',
+          );
+          if (fileIndex == null) return;
+          _showWorkspaceTab(ReviewWorkspaceTab.files);
+          _scrollToReviewFile(fileIndex);
+        }).toJS,
+      );
+    }
+  }
+
+  void _showWorkspaceTab(ReviewWorkspaceTab tab) {
+    _workspaceTab = tab;
+    final panels = outputElement.querySelectorAll('[data-review-panel]');
+    for (var i = 0; i < panels.length; i++) {
+      final panel = panels.item(i) as web.HTMLElement;
+      panel.hidden =
+          (panel.getAttribute('data-review-panel') != tab.value).toJS;
+    }
+    final buttons = outputElement.querySelectorAll('button[data-review-tab]');
+    for (var i = 0; i < buttons.length; i++) {
+      final button = buttons.item(i) as web.HTMLButtonElement;
+      final selected = button.getAttribute('data-review-tab') == tab.value;
+      button.classList.toggle('review-workspace-tab-active', selected);
+      button.setAttribute('aria-selected', '$selected');
+      button.tabIndex = selected ? 0 : -1;
+    }
+    final workspace =
+        outputElement.querySelector('.review-workspace') as web.HTMLElement?;
+    if (workspace != null) workspace.scrollTop = 0;
+  }
+
+  void _scrollToReviewFile(int fileIndex) {
+    _activeFileIndex = fileIndex;
+    final fileLinks = outputElement.querySelectorAll('a.file-nav-item');
+    for (var i = 0; i < fileLinks.length; i++) {
+      final link = fileLinks.item(i) as web.HTMLAnchorElement;
+      link.classList.toggle(
+        'file-nav-item-active',
+        link.getAttribute('data-file-index') == '$fileIndex',
+      );
+    }
+    web.window.requestAnimationFrame(
+      ((num _) {
+        final target = outputElement.querySelector(
+          '#${_fileAnchorId(fileIndex)}',
+        );
+        target?.scrollIntoView(
+          web.ScrollIntoViewOptions(
+            behavior: 'instant',
+            block: 'start',
+            inline: 'nearest',
+          ),
+        );
+      }).toJS,
+    );
+  }
+
+  void _refreshReviewIntelligenceSurfaces() {
+    final snapshot = _pullRequestSnapshot;
+    if (snapshot == null) return;
+    outputElement.querySelector('#review-pr-title')?.textContent =
+        snapshot.pullRequest.title;
+    outputElement.querySelector('[data-tab-count="discussion"]')?.textContent =
+        '${snapshot.reviews.length + snapshot.requestedReviewers.length}';
+    outputElement.querySelector('[data-tab-count="validation"]')?.textContent =
+        '${snapshot.gates.length}';
+    final discussion = outputElement.querySelector('#review-panel-discussion');
+    final validation = outputElement.querySelector('#review-panel-validation');
+    if (discussion != null) {
+      _setHtml(discussion as web.HTMLElement, _renderDiscussionContent());
+    }
+    if (validation != null) {
+      _setHtml(validation as web.HTMLElement, _renderValidationContent());
+    }
   }
 
   /// Closes the open agent-context drawer if the section it belongs to
@@ -2417,8 +2784,8 @@ class ReviewPage {
 
   /// Keeps the sidebar selection aligned with the file nearest the viewport.
   void _attachFileTrackingListeners() {
-    final main = outputElement.querySelector('.main-content');
-    if (main == null) return;
+    final scrollSurface = outputElement.querySelector('.review-workspace');
+    if (scrollSurface == null) return;
 
     final links = outputElement.querySelectorAll('a.file-nav-item');
 
@@ -2434,9 +2801,10 @@ class ReviewPage {
     void updateActiveFile() {
       final fileBlocks = outputElement.querySelectorAll('.file-block');
       if (fileBlocks.length == 0) return;
-      final mainTop = main.getBoundingClientRect().top;
+      final mainTop = scrollSurface.getBoundingClientRect().top;
       final atBottom =
-          main.scrollTop + main.clientHeight >= main.scrollHeight - 2;
+          scrollSurface.scrollTop + scrollSurface.clientHeight >=
+          scrollSurface.scrollHeight - 2;
       var nextIndex =
           int.tryParse(
             (fileBlocks.item(0) as web.HTMLElement).id.replaceFirst(
@@ -2473,6 +2841,7 @@ class ReviewPage {
           if (target == null) return;
 
           event.preventDefault();
+          _showWorkspaceTab(ReviewWorkspaceTab.files);
           navigationTargetIndex = fileIndex;
           setActiveFile(fileIndex);
           target.scrollIntoView(
@@ -2496,7 +2865,7 @@ class ReviewPage {
     }
 
     for (final eventName in ['wheel', 'touchstart', 'pointerdown']) {
-      main.addEventListener(
+      scrollSurface.addEventListener(
         eventName,
         ((web.Event _) {
           releaseNavigationTarget();
@@ -2521,7 +2890,7 @@ class ReviewPage {
       );
     }
 
-    main.addEventListener(
+    scrollSurface.addEventListener(
       'scroll',
       ((web.Event _) {
         scheduleActiveFileUpdate();
