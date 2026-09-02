@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "sections": [
+    {
+      "filePath": "app/lib/farewell.dart",
+      "startLine": 1,
+      "agentName": "Codex fixture",
+      "modelName": "Recorded agent session",
+      "capturedAtLabel": "Fixture capture",
+      "promptVersion": 1,
+      "prompt": "Add a second small Dart file to the sample pull request so multi-file review navigation can be exercised.",
+      "reasoningSummary": "A separate file creates an independent review section and makes sidebar navigation testable without coupling the fixture to production behavior.",
+      "outcomeSummary": "Added a standalone farewell function in a second changed file.",
+      "confidenceLabel": "High",
+      "provenance": "agent",
+      "activities": [
+        {
+          "kind": "prompt",
+          "title": "Received the multi-file fixture request",
+          "detail": "The requested outcome was a second isolated Dart change for navigation testing.",
+          "timeLabel": "10:14:02"
+        },
+        {
+          "kind": "decision",
+          "title": "Kept the fixture independent",
+          "detail": "Used a new file and a pure function so the sample does not alter application behavior.",
+          "timeLabel": "10:14:19"
+        },
+        {
+          "kind": "edit",
+          "title": "Added the farewell function",
+          "detail": "Created one documented function with no external dependencies.",
+          "timeLabel": "10:14:43"
+        }
+      ],
+      "evidence": [
+        {
+          "label": "Independent review unit",
+          "detail": "The new file becomes its own entry in the pull request review queue.",
+          "filePath": "app/lib/farewell.dart",
+          "locationLabel": "lines 1-5"
+        }
+      ]
+    },
+    {
+      "filePath": "app/lib/greeting.dart",
+      "startLine": 1,
+      "agentName": "Codex fixture",
+      "modelName": "Recorded agent session",
+      "capturedAtLabel": "Fixture capture",
+      "promptVersion": 2,
+      "prompt": "Create a minimal greeting change for the sample PR, then preserve a small human follow-up so mixed provenance can be reviewed.",
+      "reasoningSummary": "The function supplies a readable code change while the final comment records that a person touched the agent-authored file afterward.",
+      "outcomeSummary": "Added the greeting function and retained the reviewer-added comment as the final mixed result.",
+      "confidenceLabel": "Medium",
+      "provenance": "mixed",
+      "disagreementDetected": true,
+      "disagreementSummary": "The agent proposed leaving only the function. The author asked to keep a trivial follow-up comment so the fixture also demonstrates a human correction after generation.",
+      "activities": [
+        {
+          "kind": "prompt",
+          "title": "Received the greeting fixture request",
+          "detail": "The initial request called for one compact function that would produce a visible diff.",
+          "timeLabel": "10:09:11"
+        },
+        {
+          "kind": "edit",
+          "title": "Generated the greeting function",
+          "detail": "Added a pure function returning a personalized greeting.",
+          "timeLabel": "10:09:36"
+        },
+        {
+          "kind": "decision",
+          "title": "Author retained a follow-up edit",
+          "detail": "The final file includes a human-added comment to make mixed provenance visible in the review fixture.",
+          "timeLabel": "10:10:27"
+        },
+        {
+          "kind": "check",
+          "title": "Reviewed the final diff",
+          "detail": "Confirmed the function and follow-up remain isolated from production code paths.",
+          "timeLabel": "10:10:51",
+          "command": "git diff -- app/lib/greeting.dart"
+        }
+      ],
+      "evidence": [
+        {
+          "label": "Agent-authored function",
+          "detail": "The greeting function forms the substantive code change in this section.",
+          "filePath": "app/lib/greeting.dart",
+          "locationLabel": "lines 1-4"
+        },
+        {
+          "label": "Human follow-up",
+          "detail": "The final comment is retained as the explicit human edit in this fixture.",
+          "filePath": "app/lib/greeting.dart",
+          "locationLabel": "line 5"
+        }
+      ]
+    },
+    {
+      "filePath": "app/lib/tiny.dart",
+      "startLine": 1,
+      "agentName": "Codex fixture",
+      "modelName": "Recorded agent session",
+      "capturedAtLabel": "Fixture capture",
+      "promptVersion": 1,
+      "prompt": "Keep one tiny standalone change in the PR for testing DiffState's quick-approve path.",
+      "reasoningSummary": "A one-line comment is intentionally trivial, allowing the review UI to classify it independently from larger code sections.",
+      "outcomeSummary": "The author added a one-line standalone file that activates quick approve.",
+      "confidenceLabel": "High",
+      "provenance": "human",
+      "activities": [
+        {
+          "kind": "plan",
+          "title": "Identified the smallest useful fixture",
+          "detail": "A one-line comment satisfies the trivial-change classifier without introducing executable behavior.",
+          "timeLabel": "10:18:07"
+        },
+        {
+          "kind": "edit",
+          "title": "Author added the tiny file",
+          "detail": "The final content was entered by the author rather than generated by the agent.",
+          "timeLabel": "10:18:29"
+        },
+        {
+          "kind": "check",
+          "title": "Verified quick-approve eligibility",
+          "detail": "The section contains one changed line and remains below the trivial-change threshold.",
+          "timeLabel": "10:18:44"
+        }
+      ],
+      "evidence": [
+        {
+          "label": "Trivial section",
+          "detail": "The file contains a single comment-only addition.",
+          "filePath": "app/lib/tiny.dart",
+          "locationLabel": "line 1"
+        }
+      ]
+    }
+  ]
+}
