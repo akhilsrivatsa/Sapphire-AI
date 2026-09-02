@@ -105,6 +105,41 @@ bool _isTrivialChange(
   );
 }
 
+/// One real (non-removed, non-header) line from a diff chunk, numbered by
+/// its actual position in the file's current (head) version, with the
+/// leading unified-diff marker (`+`/` `) stripped from [text].
+class NumberedDiffLine {
+  final int line;
+  final String text;
+
+  const NumberedDiffLine({required this.line, required this.text});
+}
+
+/// Numbers every real line of [diffText] the same way `ReviewPage`'s
+/// `_renderDiffLines` numbers them for its `data-line` attributes --
+/// skipping the "@@ ... @@" header line and any removed (`-`) line, since
+/// neither exists in the file's current version. Kept in sync with that
+/// rendering logic on purpose: anything numbered here should always
+/// correspond to a real, selectable element in the rendered diff.
+List<NumberedDiffLine> numberedRealDiffLines(String diffText, int startLine) {
+  final lines = diffText.split('\n');
+  final result = <NumberedDiffLine>[];
+  var lineNumber = startLine;
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    if (i == 0) continue; // the "@@ ... @@" header line itself
+    if (line.startsWith('-')) continue; // removed, doesn't exist in the file
+    result.add(
+      NumberedDiffLine(
+        line: lineNumber,
+        text: line.isNotEmpty ? line.substring(1) : line,
+      ),
+    );
+    lineNumber++;
+  }
+  return result;
+}
+
 /// Computes a stable id for a chunk, so the same chunk of code has the same
 /// id every time the page is reloaded — but a *different* id if that chunk
 /// is edited later, so an edited chunk is treated as new and unreviewed

@@ -3072,6 +3072,16 @@ summary:focus-visible {
   cursor: text;
 }
 
+/* Briefly flashed on the line a "show usage" result jumps to, so a
+   reviewer clicking a usage can actually see which real line it pointed
+   at, not just that the page scrolled somewhere. */
+.diff-line-highlighted {
+  outline: 2px solid #8b78e0;
+  outline-offset: -1px;
+  background: #f3f1fc;
+  transition: background 0.3s ease;
+}
+
 .selection-toolbar {
   display: none;
   position: fixed;
@@ -3124,7 +3134,8 @@ summary:focus-visible {
   color: var(--warning);
 }
 
-.explain-retry {
+.explain-retry,
+.usage-retry {
   padding: 2px 8px;
   border: 1px solid var(--warning);
   border-radius: 3px;
@@ -3201,7 +3212,7 @@ summary:focus-visible {
   color: var(--faint);
 }
 
-.explain-trace-btn {
+.explain-usage-chip {
   padding: 2px 7px;
   border: 1px solid #d6d1f0;
   border-radius: 3px;
@@ -3211,19 +3222,19 @@ summary:focus-visible {
   cursor: pointer;
 }
 
-.explain-trace-btn:hover,
-.explain-trace-btn-active {
+.explain-usage-chip:hover,
+.explain-usage-chip-active {
   border-color: #8b78e0;
   background: #f3f1fc;
 }
 
-.explain-trace {
+.usage-panel {
   margin-top: 9px;
   padding-top: 9px;
   border-top: 1px solid #e3e0f7;
 }
 
-.explain-trace h4 {
+.usage-panel h4 {
   margin: 0 0 6px;
   font-size: 10.5px;
   text-transform: uppercase;
@@ -3231,21 +3242,48 @@ summary:focus-visible {
   color: var(--faint);
 }
 
-.explain-trace-example {
-  margin-bottom: 8px;
-}
-
-.explain-trace-example strong {
-  display: block;
-  margin-bottom: 3px;
-  font-size: 11px;
-  color: #5b4bc4;
-}
-
-.explain-trace-example ol {
+.usage-empty {
   margin: 0;
-  padding-left: 18px;
+  color: var(--faint);
+}
+
+.usage-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.usage-list li {
+  margin-bottom: 5px;
   line-height: 1.5;
+}
+
+.usage-jump {
+  padding: 1px 6px;
+  border: 1px solid #d6d1f0;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #5b4bc4;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.usage-jump:hover {
+  border-color: #8b78e0;
+  background: #f3f1fc;
+}
+
+.usage-note {
+  margin-left: 4px;
+}
+
+.usage-flow-summary {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid #e3e0f7;
+  line-height: 1.55;
 }
 
 pre.diff {
