@@ -465,6 +465,15 @@ class DashboardPage {
       );
     }
 
+    buffer.writeln(
+      '<section class="dashboard-branch-entry" aria-label="Recently pushed branches">'
+      '<span class="dashboard-branch-glyph" aria-hidden="true"><i></i><i></i><i></i></span>'
+      '<div><strong>Recently pushed branches</strong>'
+      '<small>Continue new work before it becomes a pull request.</small></div>'
+      '<span class="backend-data-pill">Needs backend data</span>'
+      '</section>',
+    );
+
     final contributors = _pullRequests.map((pr) => pr.authorLogin).toSet();
     final reviewRequests = _pullRequests.fold<int>(
       0,
@@ -497,9 +506,14 @@ class DashboardPage {
         '<span class="dashboard-preview-note">Preview mode uses the live public queue</span>',
       );
     }
+    buffer.writeln('<div class="dashboard-queue-tools">');
     buffer.writeln(
-      '<span class="dashboard-sort">Sorted by recent activity</span>',
+      '<label class="dashboard-pr-search" for="dashboard-pr-search-input">'
+      '<span aria-hidden="true"></span><input id="dashboard-pr-search-input" type="search" '
+      'autocomplete="off" placeholder="Search pull requests"></label>',
     );
+    buffer.writeln('<span class="dashboard-sort">Recent activity</span>');
+    buffer.writeln('</div>');
     buffer.writeln('</div>');
 
     final visible = _visiblePullRequests;
@@ -510,7 +524,7 @@ class DashboardPage {
     );
     buffer.writeln('<h2>Pull requests</h2></div>');
     buffer.writeln(
-      '<span class="dashboard-queue-count">${visible.length} open across $_repositoryCountText</span>',
+      '<span id="dashboard-queue-count" class="dashboard-queue-count">${visible.length} open across $_repositoryCountText</span>',
     );
     buffer.writeln('</div>');
     if (visible.isEmpty) {
@@ -535,7 +549,7 @@ class DashboardPage {
         final reviewState = _reviewStateLabel(pr);
         final reviewStateClass = _reviewStateClass(pr);
         buffer.writeln(
-          '<a class="pr-list-item" href="${_escapeHtml(target.toString())}">'
+          '<a class="pr-list-item" data-pr-search="${_escapeHtml('${pr.title} ${pr.authorLogin} $prOwner $prRepo ${pr.number}'.toLowerCase())}" href="${_escapeHtml(target.toString())}">'
           '<span class="pr-list-glyph" aria-hidden="true"><i></i></span>'
           '<span class="pr-list-body">'
           '<span class="pr-list-title-row">'
@@ -560,12 +574,16 @@ class DashboardPage {
         );
       }
       buffer.writeln('</div>');
+      buffer.writeln(
+        '<p id="dashboard-search-empty" class="dashboard-empty dashboard-search-empty" hidden>No pull requests match this search.</p>',
+      );
     }
 
     buffer.writeln('</section>');
     buffer.writeln('</div></main></div>');
     _setHtml(outputElement, buffer.toString());
     _attachFilterListeners();
+    _attachQueueSearch();
     _attachRepositoryPicker();
     _attachWorkspacePicker();
     _attachWorkspaceReconnect();
@@ -649,6 +667,24 @@ class DashboardPage {
       '<span>Review queue</span>'
       '<strong>${_pullRequests.length}</strong>'
       '</a>',
+    );
+    buffer.writeln(
+      '<span class="dashboard-rail-label dashboard-rail-label-secondary">Intelligence</span>',
+    );
+    buffer.writeln(
+      '<span class="dashboard-rail-link dashboard-rail-link-planned" aria-disabled="true">'
+      '<span class="dashboard-rail-icon dashboard-rail-icon-branches" aria-hidden="true"><i></i><i></i><i></i></span>'
+      '<span>Branches</span><small>Needs data</small></span>',
+    );
+    buffer.writeln(
+      '<span class="dashboard-rail-link dashboard-rail-link-planned" aria-disabled="true">'
+      '<span class="dashboard-rail-icon dashboard-rail-icon-agent" aria-hidden="true"><i></i><i></i><i></i></span>'
+      '<span>Agent sessions</span><small>Needs data</small></span>',
+    );
+    buffer.writeln(
+      '<span class="dashboard-rail-link dashboard-rail-link-planned" aria-disabled="true">'
+      '<span class="dashboard-rail-icon dashboard-rail-icon-tests" aria-hidden="true"><i></i><i></i><i></i></span>'
+      '<span>Test insights</span><small>Needs data</small></span>',
     );
     if (identity != null) {
       buffer.writeln(
@@ -1209,6 +1245,37 @@ class DashboardPage {
         }).toJS,
       );
     }
+  }
+
+  void _attachQueueSearch() {
+    final input = outputElement.querySelector(
+      '#dashboard-pr-search-input',
+    ) as web.HTMLInputElement?;
+    if (input == null) return;
+    final rows = outputElement.querySelectorAll('[data-pr-search]');
+    final empty = outputElement.querySelector(
+      '#dashboard-search-empty',
+    ) as web.HTMLElement?;
+    final count = outputElement.querySelector('#dashboard-queue-count');
+
+    void update() {
+      final query = input.value.trim().toLowerCase();
+      var matches = 0;
+      for (var i = 0; i < rows.length; i++) {
+        final row = rows.item(i) as web.HTMLElement;
+        final visible =
+            query.isEmpty ||
+            (row.getAttribute('data-pr-search') ?? '').contains(query);
+        row.hidden = (!visible).toJS;
+        if (visible) matches += 1;
+      }
+      if (empty != null) empty.hidden = (matches != 0).toJS;
+      if (count != null) {
+        count.textContent = '$matches open across $_repositoryCountText';
+      }
+    }
+
+    input.addEventListener('input', ((web.Event _) => update()).toJS);
   }
 
   void _attachSignOutListener() {

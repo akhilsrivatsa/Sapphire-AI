@@ -542,6 +542,34 @@ User-facing changes also require browser QA against a real PR plus desktop and
   independent scroll regions. Wheel or trackpad input over checks, reviewers,
   approvals, or merge controls must never move the file diff underneath it.
 
+## Review intelligence workspace
+
+- A pull request has four stable views: `Change map`, `Files`, `Discussion`,
+  and `Validation`. Switching views is a local DOM interaction and must never
+  reload the route, re-fetch the PR, or reset review decisions.
+- `Files` remains the default view. File links in the left rail and change-map
+  arcs must activate `Files` before scrolling to their target.
+- The change map is derived only from loaded files, review sections, decisions,
+  and captured agent context. It must not invent semantic relationships or
+  claim AI analysis that the backend did not provide.
+- Discussion uses live GitHub reviews and pending reviewer requests. Until a
+  comments contract exists, show one compact `Needs backend data` row for
+  inline conversation threads rather than rendering sample comments.
+- Validation uses live GitHub checks and a deterministic changed-surface
+  inventory. Until a test-plan contract exists, show one compact backend-data
+  row for authored steps and check annotations rather than fabricating test
+  results.
+- The queue search filters already-loaded pull requests immediately by title,
+  number, author, owner, and repository. It must not issue a request per
+  keystroke or rebuild the dashboard.
+- Recently pushed branches, agent sessions, and test insights are visible as
+  future workspace destinations but remain explicitly non-interactive while
+  their backend contracts are unavailable.
+- On phones, the review workspace and tabs appear before GitHub controls. The
+  approval and merge surface follows the review content in reading order.
+- Backend-dependent UI uses the shared `Needs backend data` treatment. Never
+  disguise fixture data as synchronized product data.
+
 ## Deployment
 
 Vercel is the current host. Production and preview deployments use separate
