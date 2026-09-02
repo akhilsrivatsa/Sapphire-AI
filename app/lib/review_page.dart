@@ -14,6 +14,7 @@ import 'brand.dart';
 import 'demo_review.dart';
 import 'diff.dart';
 import 'explain_block.dart';
+import 'find_usage.dart';
 import 'github_pr_control.dart';
 import 'models.dart';
 import 'navigation_routes.dart';
@@ -23,6 +24,7 @@ import 'review_workspace.dart';
 import 'selection_target.dart';
 import 'supabase_client.dart';
 import 'trial_entitlement.dart';
+import 'usage_search.dart';
 import 'user_profile.dart';
 import 'user_profile_data.dart';
 
@@ -76,18 +78,29 @@ class ReviewPage {
   /// eagerly fetching every file's content up front.
   List<ChangedFile> _files = [];
   final ExplainBlockClient _explainBlockClient = const ExplainBlockClient();
+  final FindUsageClient _findUsageClient = const FindUsageClient();
   final GitHubPullRequestControlClient _pullRequestControlClient =
       const GitHubPullRequestControlClient();
 
   /// Cached "explain this block" results, keyed by a section id (the
   /// per-section button) or a synthetic `file:start:end` key (an ad-hoc
   /// text-selection request) -- fetched once per key and kept for the
-  /// rest of this page view (re-opening the panel doesn't refetch). A
-  /// variable-trace follow-up request replaces the cached result for
-  /// that key with one that also carries a [ExplainBlockResult.stateTrace].
+  /// rest of this page view (re-opening the panel doesn't refetch).
   final Map<String, ExplainBlockResult> _explainResultsBySectionId = {};
   final Set<String> _explainLoadingSectionIds = {};
   final Map<String, String> _explainErrorsBySectionId = {};
+
+  /// Cached "show usage" results, keyed the same way as the explain maps
+  /// above -- a section id, or a synthetic selection key. Unlike explain,
+  /// a usage search is always about one specific variable name, so
+  /// [_usageVariableByKey] records which name each key's result (or
+  /// in-flight request) is actually for, letting a retry or a later
+  /// re-request for a *different* variable under the same key replace it
+  /// rather than mixing results together.
+  final Map<String, UsageResult> _usageResultsByKey = {};
+  final Set<String> _usageLoadingKeys = {};
+  final Map<String, String> _usageErrorsByKey = {};
+  final Map<String, String> _usageVariableByKey = {};
 
   /// What each explain key actually refers to -- recorded the moment a
   /// request starts, so a later retry or variable-trace click can look
@@ -2334,28 +2347,44 @@ class ReviewPage {
       );
     }
 
-    final traceButtons = outputElement.querySelectorAll(
-      'button.explain-trace-btn',
+    final usageChipButtons = outputElement.querySelectorAll(
+      'button.explain-usage-chip',
     );
-    for (var i = 0; i < traceButtons.length; i++) {
-      final button = traceButtons.item(i) as web.HTMLButtonElement;
+    for (var i = 0; i < usageChipButtons.length; i++) {
+      final button = usageChipButtons.item(i) as web.HTMLButtonElement;
       final key = button.getAttribute('data-explain-section-id')!;
       final variableName = button.getAttribute('data-variable-name')!;
       button.addEventListener(
         'click',
+        ((web.Event _) => unawaited(_fetchUsage(key, variableName: variableName)))
+            .toJS,
+      );
+    }
+
+    final usageRetryButtons = outputElement.querySelectorAll(
+      'button.usage-retry',
+    );
+    for (var i = 0; i < usageRetryButtons.length; i++) {
+      final button = usageRetryButtons.item(i) as web.HTMLButtonElement;
+      final key = button.getAttribute('data-explain-section-id')!;
+      button.addEventListener(
+        'click',
         ((web.Event _) {
-          final target = _explainTargetsByKey[key];
-          if (target == null) return;
-          unawaited(
-            _fetchExplanation(
-              key,
-              filePath: target.filePath,
-              startLine: target.startLine,
-              endLine: target.endLine,
-              variableName: variableName,
-            ),
-          );
+          final variableName = _usageVariableByKey[key];
+          if (variableName == null) return;
+          unawaited(_fetchUsage(key, variableName: variableName));
         }).toJS,
+      );
+    }
+
+    final usageJumpButtons = outputElement.querySelectorAll('button.usage-jump');
+    for (var i = 0; i < usageJumpButtons.length; i++) {
+      final button = usageJumpButtons.item(i) as web.HTMLButtonElement;
+      final filePath = button.getAttribute('data-usage-file')!;
+      final line = int.parse(button.getAttribute('data-usage-line')!);
+      button.addEventListener(
+        'click',
+        ((web.Event _) => _highlightDiffLine(filePath, line)).toJS,
       );
     }
 
@@ -2374,6 +2403,34 @@ class ReviewPage {
       );
     }
   }
+
+  /// Scrolls the diff line at [filePath]/[line] into view and briefly
+  /// flashes it -- how clicking a "show usage" result actually points a
+  /// reviewer at the real code, rather than just naming a file and line
+  /// number in text. Looks the element up directly by its `data-file`/
+  /// `data-line` attributes (the same ones a text selection resolves back
+  /// to), so this works for any file's diff regardless of which one is
+  /// currently scrolled to.
+  void _highlightDiffLine(String filePath, int line) {
+    final selector =
+        'pre.diff[data-file="${_cssEscape(filePath)}"] .diff-line[data-line="$line"]';
+    final element = outputElement.querySelector(selector) as web.HTMLElement?;
+    if (element == null) return;
+
+    element.scrollIntoView(
+      web.ScrollIntoViewOptions(behavior: 'smooth', block: 'center'),
+    );
+    element.classList.add('diff-line-highlighted');
+    Timer(const Duration(seconds: 2), () {
+      element.classList.remove('diff-line-highlighted');
+    });
+  }
+
+  /// Escapes a string for safe use inside a CSS attribute selector (e.g.
+  /// `[data-file="..."]`) -- a file path can contain characters (quotes
+  /// are the only realistic one here, but this is defensive) that would
+  /// otherwise break out of the selector.
+  String _cssEscape(String value) => value.replaceAll('"', r'\"');
 
   /// Attaches the one listener that detects a text selection inside a
   /// diff -- attached exactly once (guarded by [_selectionListenerAttached]),
@@ -2480,23 +2537,23 @@ class ReviewPage {
     _setHtml(
       toolbar,
       '<button class="selection-toolbar-btn" data-selection-action="explain">Explain</button>'
-      '<button class="selection-toolbar-btn selection-toolbar-trace" data-selection-action="trace">Track state changes</button>',
+      '<button class="selection-toolbar-btn selection-toolbar-usage" data-selection-action="usage">Show usage</button>',
     );
     web.document.body?.appendChild(toolbar);
 
     final explainBtn =
         toolbar.querySelector('[data-selection-action="explain"]')
             as web.HTMLButtonElement;
-    final traceBtn =
-        toolbar.querySelector('[data-selection-action="trace"]')
+    final usageBtn =
+        toolbar.querySelector('[data-selection-action="usage"]')
             as web.HTMLButtonElement;
     explainBtn.addEventListener(
       'click',
       ((web.Event _) => _actOnSelection()).toJS,
     );
-    traceBtn.addEventListener(
+    usageBtn.addEventListener(
       'click',
-      ((web.Event _) => _actOnSelection(asTrace: true)).toJS,
+      ((web.Event _) => _actOnSelection(asUsage: true)).toJS,
     );
 
     _selectionToolbarElement = toolbar;
@@ -2505,9 +2562,9 @@ class ReviewPage {
   void _showSelectionToolbar(web.DOMRect rect, {required bool isIdentifier}) {
     _ensureSelectionToolbar();
     final toolbar = _selectionToolbarElement!;
-    final traceBtn = toolbar.querySelector('.selection-toolbar-trace');
-    if (traceBtn != null) {
-      (traceBtn as web.HTMLElement).style.display = isIdentifier
+    final usageBtn = toolbar.querySelector('.selection-toolbar-usage');
+    if (usageBtn != null) {
+      (usageBtn as web.HTMLElement).style.display = isIdentifier
           ? 'inline-flex'
           : 'none';
     }
@@ -2523,26 +2580,35 @@ class ReviewPage {
   }
 
   /// Runs whatever the reviewer just clicked in the selection toolbar --
-  /// "Explain" if [asTrace] is false, "Track state changes" (explain
-  /// plus a variable-state trace for the selected text) if true. Clears
-  /// the browser's visual selection since it's now been acted on.
-  void _actOnSelection({bool asTrace = false}) {
+  /// "Explain" if [asUsage] is false, "Show usage" (find every real place
+  /// the selected name is used across the PR, and how its value flows
+  /// across them) if true. Clears the browser's visual selection since
+  /// it's now been acted on.
+  void _actOnSelection({bool asUsage = false}) {
     final pending = _pendingSelection;
     if (pending == null) return;
     _hideSelectionToolbar();
     web.window.getSelection()?.removeAllRanges();
 
     final key = _selectionKey(pending.filePath, pending.startLine, pending.endLine);
-    _openExplainSectionIds.add(key);
-    unawaited(
-      _fetchExplanation(
-        key,
-        filePath: pending.filePath,
-        startLine: pending.startLine,
-        endLine: pending.endLine,
-        variableName: asTrace ? pending.selectedText : null,
-      ),
+    _explainTargetsByKey[key] = (
+      filePath: pending.filePath,
+      startLine: pending.startLine,
+      endLine: pending.endLine,
     );
+    _openExplainSectionIds.add(key);
+    if (asUsage) {
+      unawaited(_fetchUsage(key, variableName: pending.selectedText));
+    } else {
+      unawaited(
+        _fetchExplanation(
+          key,
+          filePath: pending.filePath,
+          startLine: pending.startLine,
+          endLine: pending.endLine,
+        ),
+      );
+    }
     _render();
   }
 
@@ -2582,7 +2648,6 @@ class ReviewPage {
     required String filePath,
     required int startLine,
     required int endLine,
-    String? variableName,
   }) async {
     _explainTargetsByKey[key] = (
       filePath: filePath,
@@ -2609,7 +2674,6 @@ class ReviewPage {
         content: content,
         startLine: startLine,
         endLine: endLine,
-        variableName: variableName,
       );
       _explainResultsBySectionId[key] = result;
     } on ExplainBlockUnavailable catch (e) {
@@ -2619,6 +2683,48 @@ class ReviewPage {
           'Could not get an explanation right now.';
     } finally {
       _explainLoadingSectionIds.remove(key);
+      _renderPreservingScroll();
+    }
+  }
+
+  /// Finds and explains every real place [variableName] is used across
+  /// the whole PR, under [key] (a section id or synthetic selection key --
+  /// same scheme [_fetchExplanation] uses). The search itself
+  /// ([findUsages]) is a plain deterministic text match, not an LLM call,
+  /// so an empty result short-circuits before ever reaching the network --
+  /// there's nothing for the LLM to explain, and every LLM call spends
+  /// real, scarce quota (Gemini's free tier caps at 20 requests/day).
+  Future<void> _fetchUsage(String key, {required String variableName}) async {
+    _usageVariableByKey[key] = variableName;
+    _usageLoadingKeys.add(key);
+    _usageErrorsByKey.remove(key);
+    _renderPreservingScroll();
+
+    try {
+      final matches = findUsages(
+        variableName: variableName,
+        sections: _sections,
+        diffTextBySectionId: _diffTextBySectionId,
+      );
+      if (matches.isEmpty) {
+        _usageResultsByKey[key] = UsageResult(
+          variableName: variableName,
+          usages: const [],
+          flowSummary: '',
+        );
+        return;
+      }
+      final result = await _findUsageClient.findUsage(
+        variableName: variableName,
+        matches: matches,
+      );
+      _usageResultsByKey[key] = result;
+    } on FindUsageUnavailable catch (e) {
+      _usageErrorsByKey[key] = e.message;
+    } catch (_) {
+      _usageErrorsByKey[key] = 'Could not find usages right now.';
+    } finally {
+      _usageLoadingKeys.remove(key);
       _renderPreservingScroll();
     }
   }
@@ -3028,15 +3134,17 @@ class ReviewPage {
     return buffer.toString();
   }
 
-  /// Renders the on-demand "explain this block" panel for one [key] -- a
-  /// loading state while the request is in flight, an error with a retry
-  /// action if it failed, or the explanation plus (once loaded)
-  /// clickable variable chips that fetch a concrete state trace for
-  /// whichever one the reviewer asks about. [headerLabel], when given
-  /// (the ad-hoc text-selection case), names what's being explained
-  /// (e.g. "checkout.dart:42-48") -- the per-section button doesn't need
-  /// this, since the section itself is already visually anchored where
-  /// this panel appears.
+  /// Renders the on-demand explain/usage panel for one [key] -- the
+  /// "explain this block" result (loading/error/explanation) if any was
+  /// requested for this key, followed independently by the "show usage"
+  /// result (loading/error/usages) if any was requested for it -- either,
+  /// both, or neither can be present at once, since a reviewer can ask
+  /// for just one (e.g. clicking "Show usage" directly in the selection
+  /// toolbar never requests an explanation at all). [headerLabel], when
+  /// given (the ad-hoc text-selection case), names what this panel is
+  /// about (e.g. "checkout.dart:42-48") -- the per-section button doesn't
+  /// need this, since the section itself is already visually anchored
+  /// where this panel appears.
   String _renderExplainPanel(String key, {String? headerLabel}) {
     final buffer = StringBuffer('<div class="explain-panel">');
     if (headerLabel != null) {
@@ -3050,26 +3158,32 @@ class ReviewPage {
       buffer.writeln(
         '<div class="explain-loading"><span class="spinner-small"></span>Explaining…</div>',
       );
-      buffer.writeln('</div>');
-      return buffer.toString();
+    } else {
+      final error = _explainErrorsBySectionId[key];
+      final result = _explainResultsBySectionId[key];
+      if (error != null) {
+        buffer.writeln(
+          '<p class="explain-error">${_escapeHtml(error)} '
+          '<button class="explain-retry" data-explain-section-id="$key">Try again</button></p>',
+        );
+      } else if (result != null) {
+        buffer.write(_renderExplainResult(key, result));
+      }
     }
 
-    final error = _explainErrorsBySectionId[key];
-    if (error != null) {
-      buffer.writeln(
-        '<p class="explain-error">${_escapeHtml(error)} '
-        '<button class="explain-retry" data-explain-section-id="$key">Try again</button></p>',
-      );
-      buffer.writeln('</div>');
-      return buffer.toString();
-    }
+    buffer.write(_renderUsageResult(key));
 
-    final result = _explainResultsBySectionId[key];
-    if (result == null) {
-      buffer.writeln('</div>');
-      return buffer.toString();
-    }
+    buffer.writeln('</div>');
+    return buffer.toString();
+  }
 
+  /// The explanation half of [_renderExplainPanel]: risk badge, the plain
+  /// explanation text, and (if any) clickable chips for each variable the
+  /// model flagged as worth digging into further -- clicking one runs the
+  /// separate "show usage" search for that name, rendered by
+  /// [_renderUsageResult] under this same panel.
+  String _renderExplainResult(String key, ExplainBlockResult result) {
+    final buffer = StringBuffer();
     final risk = result.risk;
     if (risk != null) {
       buffer.writeln(
@@ -3084,36 +3198,70 @@ class ReviewPage {
     );
     if (result.notableVariables.isNotEmpty) {
       buffer.writeln(
-        '<div class="explain-variables"><span>Trace a variable:</span>',
+        '<div class="explain-variables"><span>Show usage:</span>',
       );
       for (final variable in result.notableVariables) {
-        final active = result.stateTrace?.variableName == variable;
+        final active = _usageVariableByKey[key] == variable;
         buffer.writeln(
-          '<button class="explain-trace-btn${active ? ' explain-trace-btn-active' : ''}" '
+          '<button class="explain-usage-chip${active ? ' explain-usage-chip-active' : ''}" '
           'data-explain-section-id="$key" data-variable-name="${_escapeHtml(variable)}">'
           '${_escapeHtml(variable)}</button>',
         );
       }
       buffer.writeln('</div>');
     }
+    return buffer.toString();
+  }
 
-    final trace = result.stateTrace;
-    if (trace != null) {
+  /// The "show usage" half of [_renderExplainPanel]: a loading state, an
+  /// error with retry, or the list of real usages (each clickable to jump
+  /// to and highlight that exact line) plus the flow summary. Empty (no
+  /// output at all) if nothing has been requested for [key] yet.
+  String _renderUsageResult(String key) {
+    final buffer = StringBuffer();
+
+    if (_usageLoadingKeys.contains(key)) {
       buffer.writeln(
-        '<div class="explain-trace"><h4>How `${_escapeHtml(trace.variableName)}` changes</h4>',
+        '<div class="explain-loading usage-loading"><span class="spinner-small"></span>Finding usages…</div>',
       );
-      for (final example in trace.examples) {
-        buffer.writeln(
-          '<div class="explain-trace-example"><strong>${_escapeHtml(example.scenario)}</strong><ol>',
-        );
-        for (final step in example.steps) {
-          buffer.writeln('<li>${_escapeHtml(step)}</li>');
-        }
-        buffer.writeln('</ol></div>');
-      }
-      buffer.writeln('</div>');
+      return buffer.toString();
     }
 
+    final error = _usageErrorsByKey[key];
+    if (error != null) {
+      buffer.writeln(
+        '<p class="explain-error usage-error">${_escapeHtml(error)} '
+        '<button class="usage-retry" data-explain-section-id="$key">Try again</button></p>',
+      );
+      return buffer.toString();
+    }
+
+    final result = _usageResultsByKey[key];
+    if (result == null) return buffer.toString();
+
+    buffer.writeln(
+      '<div class="usage-panel"><h4>Where `${_escapeHtml(result.variableName)}` is used</h4>',
+    );
+    if (result.usages.isEmpty) {
+      buffer.writeln(
+        '<p class="usage-empty">No other real usages found in this PR\'s changed files.</p>',
+      );
+    } else {
+      buffer.writeln('<ul class="usage-list">');
+      for (final usage in result.usages) {
+        buffer.writeln(
+          '<li><button class="usage-jump" data-usage-file="${_escapeHtml(usage.filePath)}" '
+          'data-usage-line="${usage.line}">${_escapeHtml(_basename(usage.filePath))}:${usage.line}</button> '
+          '<span class="usage-note">${_escapeHtml(usage.note)}</span></li>',
+        );
+      }
+      buffer.writeln('</ul>');
+      if (result.flowSummary.isNotEmpty) {
+        buffer.writeln(
+          '<p class="usage-flow-summary">${_escapeHtml(result.flowSummary)}</p>',
+        );
+      }
+    }
     buffer.writeln('</div>');
     return buffer.toString();
   }

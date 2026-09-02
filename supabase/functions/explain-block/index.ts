@@ -5,12 +5,11 @@
 // exactly the lines the reviewer is looking at, and stays terse -- no AI
 // fluff, no unsolicited narrative beyond what was asked for.
 //
-// Also handles the variable-state-trace request: given a variable name
-// (from this same block), asks for 2-3 concrete example scenarios showing
-// that variable's actual value at each step, rather than an abstract
-// description of "how it changes". Same call shape either way -- a
-// variableName in the request just adds the stateTrace field to the
-// response.
+// "How is this variable actually used" is a separate on-demand action --
+// see find-usage/index.ts -- rather than a mode of this function. It used
+// to live here as a variableName-triggered "state trace", but that asked
+// the model to invent hypothetical example scenarios rather than looking
+// at real usages; find-usage is grounded in the PR's actual code instead.
 //
 // Every response also includes a risk assessment (level + a concrete
 // reason) -- "flagging complicated/risky code paths" from BACKEND.md's
@@ -59,7 +58,6 @@ interface ExplainRequest {
   content: string;
   startLine: number;
   endLine: number;
-  variableName: string | null;
 }
 
 function buildPrompt(req: ExplainRequest): string {
@@ -70,22 +68,13 @@ function buildPrompt(req: ExplainRequest): string {
     maxPromptChars(),
   );
 
-  const base =
+  return (
     `Here is the content of ${req.filePath}, every line prefixed with its real line number in the file (a long ` +
     `file may have some lines omitted -- omissions are noted, and the reviewer's selection below is always kept ` +
     `in full):\n\n${numbered}\n\n` +
     `The reviewer selected lines ${req.startLine}-${req.endLine} and wants that specific block explained. ` +
     "Focus only on that block -- use the rest of the file only as context for understanding it (e.g. what a called " +
-    "function does, what a type looks like). Don't describe the whole file.";
-
-  if (!req.variableName) return base;
-
-  return (
-    `${base}\n\n` +
-    `The reviewer also specifically wants to understand how the variable \`${req.variableName}\` changes. ` +
-    "Give 2-3 concrete example scenarios (different sample inputs or conditions) and, for each, trace the actual " +
-    "value of that variable step by step as it moves through the selected code. Be honest if the real behavior for " +
-    "a scenario is unclear or depends on something not shown here, rather than guessing confidently."
+    "function does, what a type looks like). Don't describe the whole file."
   );
 }
 
@@ -102,8 +91,8 @@ const EXPLAIN_SCHEMA: JsonSchema = {
     notableVariables: {
       type: "array",
       description:
-        "names of variables in the selected block whose state changes in a way worth tracing further -- empty if " +
-        "none are especially interesting (e.g. the block has no meaningful state changes)",
+        "names of variables in the selected block worth digging into further with a separate 'show usage' " +
+        "action -- empty if none are especially interesting",
       items: { type: "string" },
     },
     risk: {
@@ -125,32 +114,6 @@ const EXPLAIN_SCHEMA: JsonSchema = {
             "a short, concrete justification -- for medium/high, name the actual non-obvious thing (a tricky " +
             "conditional, a mutation, a subtle interaction), not vague hand-waving. For low, briefly say why it's " +
             'straightforward rather than just restating "low".',
-        },
-      },
-    },
-    stateTrace: {
-      type: ["object", "null"],
-      description:
-        "only present when the request asked about a specific variable",
-      properties: {
-        variableName: { type: "string" },
-        examples: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              scenario: {
-                type: "string",
-                description: "the sample input or condition for this example",
-              },
-              steps: {
-                type: "array",
-                items: { type: "string" },
-                description:
-                  "the variable's value at each meaningful step, in order, plain English",
-              },
-            },
-          },
         },
       },
     },
@@ -178,16 +141,12 @@ Deno.serve(async (req) => {
       content: body.content,
       startLine: body.startLine,
       endLine: body.endLine,
-      variableName:
-        typeof body.variableName === "string" && body.variableName.trim()
-          ? body.variableName.trim()
-          : null,
     };
   } catch {
     return jsonResponse(
       {
         error:
-          "Expected { filePath, content, startLine, endLine, variableName? } in the request body.",
+          "Expected { filePath, content, startLine, endLine } in the request body.",
       },
       400,
     );

@@ -1,24 +1,3 @@
-/// One concrete example scenario tracing a variable's value step by step,
-/// e.g. "amount = '  '" -> ["starts as the raw request string", "after
-/// .trim() becomes ''", "the empty check throws before reaching the
-/// gateway"].
-class StateTraceExample {
-  final String scenario;
-  final List<String> steps;
-
-  const StateTraceExample({required this.scenario, required this.steps});
-}
-
-/// A variable-state trace for one variable, requested explicitly by name
-/// -- concrete example scenarios, not an abstract description of "how it
-/// changes".
-class StateTrace {
-  final String variableName;
-  final List<StateTraceExample> examples;
-
-  const StateTrace({required this.variableName, required this.examples});
-}
-
 /// How risky/complicated a selected block is to reason about -- a
 /// judgment call made on demand, alongside the explanation, not a
 /// background scan that flags things unprompted.
@@ -34,21 +13,18 @@ class CodeRisk {
 }
 
 /// The result of asking to explain one selected block. [notableVariables]
-/// lists names worth tracing further; [stateTrace] is only present when
-/// the request specifically asked about one of them; [risk] is a
-/// best-effort assessment -- null if the response didn't include a
-/// recognizable one.
+/// lists names worth digging into further with the separate "show usage"
+/// action; [risk] is a best-effort assessment -- null if the response
+/// didn't include a recognizable one.
 class ExplainBlockResult {
   final String explanation;
   final List<String> notableVariables;
   final CodeRisk? risk;
-  final StateTrace? stateTrace;
 
   const ExplainBlockResult({
     required this.explanation,
     required this.notableVariables,
     this.risk,
-    this.stateTrace,
   });
 }
 
@@ -67,27 +43,10 @@ ExplainBlockResult parseExplainBlockResult(Map<String, dynamic> json) {
       ? rawNotable.whereType<String>().toList()
       : <String>[];
 
-  final rawTrace = json['stateTrace'];
-  StateTrace? stateTrace;
-  if (rawTrace is Map<String, dynamic>) {
-    final variableName = rawTrace['variableName'];
-    final rawExamples = rawTrace['examples'];
-    if (variableName is String && rawExamples is List) {
-      stateTrace = StateTrace(
-        variableName: variableName,
-        examples: rawExamples
-            .whereType<Map<String, dynamic>>()
-            .map(_parseExample)
-            .toList(),
-      );
-    }
-  }
-
   return ExplainBlockResult(
     explanation: explanation,
     notableVariables: notableVariables,
     risk: _parseRisk(json['risk']),
-    stateTrace: stateTrace,
   );
 }
 
@@ -102,13 +61,4 @@ CodeRisk? _parseRisk(dynamic json) {
   final reason = json['reason'];
   if (level == null || reason is! String) return null;
   return CodeRisk(level: level, reason: reason);
-}
-
-StateTraceExample _parseExample(Map<String, dynamic> json) {
-  final scenario = json['scenario'];
-  final rawSteps = json['steps'];
-  return StateTraceExample(
-    scenario: scenario is String ? scenario : '',
-    steps: rawSteps is List ? rawSteps.whereType<String>().toList() : [],
-  );
 }

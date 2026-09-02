@@ -17,8 +17,7 @@ class ExplainBlockUnavailable implements Exception {
 /// Explains one selected block of a diff, on demand -- see
 /// `supabase/functions/explain-block/index.ts` for why this exists and
 /// how it's scoped. Never called automatically; only when a reviewer
-/// explicitly asks about a section, optionally about one specific
-/// variable within it.
+/// explicitly asks about a section.
 class ExplainBlockClient {
   const ExplainBlockClient();
 
@@ -27,7 +26,6 @@ class ExplainBlockClient {
     required String content,
     required int startLine,
     required int endLine,
-    String? variableName,
   }) async {
     try {
       final response = await supabase.functions.invoke(
@@ -37,7 +35,6 @@ class ExplainBlockClient {
           'content': content,
           'startLine': startLine,
           'endLine': endLine,
-          'variableName': ?variableName,
         },
       );
       return parseExplainBlockResult(response.data as Map<String, dynamic>);
