@@ -20,6 +20,8 @@ import 'github_pr_control.dart';
 import 'models.dart';
 import 'navigation_routes.dart';
 import 'persistence.dart';
+import 'pr_split_client.dart';
+import 'pr_split_persistence.dart';
 import 'reviewer_identity.dart';
 import 'review_workspace.dart';
 import 'selection_target.dart';
@@ -85,6 +87,7 @@ class ReviewPage {
   final ExplainBlockClient _explainBlockClient = const ExplainBlockClient();
   final FindUsageClient _findUsageClient = const FindUsageClient();
   final DryRunClient _dryRunClient = const DryRunClient();
+  final SplitPrClient _splitPrClient = const SplitPrClient();
   final GitHubPullRequestControlClient _pullRequestControlClient =
       const GitHubPullRequestControlClient();
 
@@ -160,6 +163,28 @@ class ReviewPage {
   TrialEntitlement? _entitlement;
   UserProfile? _profile;
   int _activeFileIndex = 0;
+
+  /// This PR's database row id, set once [load] resolves -- null in
+  /// preview mode (which skips persistence entirely by design, see
+  /// [load]). "Split this PR" needs this to cache/load a split, so it's
+  /// unavailable in preview mode the same way agent context already is.
+  String? _pullRequestId;
+
+  /// The current proposed split, if one has been computed (this session,
+  /// or a previous one and loaded back from Supabase) -- purely an
+  /// internal SapphireAI grouping, never reflected back to GitHub as
+  /// real pull requests.
+  PrSplitResult? _splitResult;
+  bool _splitLoading = false;
+  String? _splitError;
+
+  /// When a reviewer is reviewing one split group specifically (via
+  /// "Review this group" on the Split tab), the Files tab is filtered
+  /// down to just that group's file paths -- null means no filter, show
+  /// everything, same as before this feature existed.
+  Set<String>? _activeSplitGroupFilePaths;
+  String? _activeSplitGroupTitle;
+
   GitHubPullRequestSnapshot? _pullRequestSnapshot;
   bool _pullRequestControlLoading = false;
   String? _pullRequestControlError;
@@ -365,7 +390,67 @@ class ReviewPage {
       }
     }
 
+    _pullRequestId = pullRequestId;
     _render();
+
+    if (pullRequestId != null) {
+      unawaited(_loadCachedSplit(pullRequestId));
+    }
+  }
+
+  /// Loads a previously-computed split for this PR, if any, so reopening
+  /// a PR shows the same split every reviewer already saw rather than
+  /// needing "Split this PR" clicked again. Best-effort: a failure here
+  /// just leaves the Split tab in its normal "not split yet" state,
+  /// rather than surfacing as a page-breaking error.
+  Future<void> _loadCachedSplit(String pullRequestId) async {
+    try {
+      final result = await loadPrSplit(pullRequestId);
+      if (result != null && result.groups.isNotEmpty) {
+        _splitResult = result;
+        _render();
+      }
+    } catch (e) {
+      web.console.error('Failed to load cached PR split: $e'.toJS);
+    }
+  }
+
+  /// Computes and caches a fresh split for this PR -- always a real LLM
+  /// call, so this only ever runs when a reviewer explicitly clicks
+  /// "Split this PR" or "Recompute" (never automatically). Saving the
+  /// result is fire-and-forget: a save failure shouldn't stop the
+  /// reviewer from seeing and using the split they just got back.
+  Future<void> _splitThisPr() async {
+    _splitLoading = true;
+    _splitError = null;
+    _render();
+
+    try {
+      final statsByFilePath = <String, FileChangeStats>{
+        for (final file in _files) file.path: summarizeDiff(file.diffText),
+      };
+      final result = await _splitPrClient.splitPr(
+        statsByFilePath: statsByFilePath,
+      );
+      _splitResult = result;
+      final pullRequestId = _pullRequestId;
+      if (pullRequestId != null) {
+        unawaited(
+          savePrSplit(pullRequestId: pullRequestId, result: result).catchError((
+            e,
+          ) {
+            web.console.error('Failed to save PR split: $e'.toJS);
+          }),
+        );
+      }
+    } on SplitPrUnavailable catch (e) {
+      _splitError = e.message;
+    } catch (_) {
+      _splitError = 'Could not split this PR right now.';
+    } finally {
+      _splitLoading = false;
+      _render();
+    }
   }
 
   void _renderPreservingScroll() {
@@ -546,12 +631,17 @@ class ReviewPage {
   /// obvious there are other files and always be one click to reach them.
   void _render() {
     _ensureSelectionListenerAttached();
+    final splitFilter = _activeSplitGroupFilePaths;
     final visibleSections = _sections
         .where(
           (section) => matchesAgentContextFilter(
             _agentContextBySectionId[section.id],
             _agentContextFilter,
           ),
+        )
+        .where(
+          (section) =>
+              splitFilter == null || splitFilter.contains(section.filePath),
         )
         .toList();
     final allFilePaths = _filePathsFor(_sections);
@@ -613,6 +703,7 @@ class ReviewPage {
       'data-review-panel="files" ${_workspaceTab == ReviewWorkspaceTab.files ? '' : 'hidden'}>',
     );
     buffer.writeln(_renderContextFilters());
+    buffer.writeln(_renderSplitGroupBanner());
 
     // Group files by folder (everything before the last "/") so related
     // files sit together and can be collapsed as one unit — the point is
@@ -680,6 +771,11 @@ class ReviewPage {
     buffer.writeln('</section>'); // review-panel-files
     buffer.writeln(_renderChangeMapPanel());
     buffer.writeln(
+      '<section id="review-panel-split" class="review-tab-panel" '
+      'data-review-panel="split" ${_workspaceTab == ReviewWorkspaceTab.split ? '' : 'hidden'}>'
+      '${_renderSplitPanel()}</section>',
+    );
+    buffer.writeln(
       '<section id="review-panel-discussion" class="review-tab-panel" '
       'data-review-panel="discussion" ${_workspaceTab == ReviewWorkspaceTab.discussion ? '' : 'hidden'}>'
       '${_renderDiscussionContent()}</section>',
@@ -715,6 +811,7 @@ class ReviewPage {
     _attachAgentContextListeners();
     _attachExplainListeners();
     _attachDryRunListeners();
+    _attachSplitListeners();
     _attachFilterListeners();
     _attachWorkspaceTabListeners();
     _attachReviewerAccountListeners();
@@ -1645,6 +1742,7 @@ class ReviewPage {
         ? 0
         : snapshot.reviews.length + snapshot.requestedReviewers.length;
     final validationCount = snapshot?.gates.length ?? 0;
+    final splitCount = _splitResult?.groups.length ?? 0;
     final buffer = StringBuffer();
     buffer.writeln(
       '<header id="review-workspace-header" class="review-toolbar review-workspace-header">',
@@ -1668,6 +1766,7 @@ class ReviewPage {
       final count = switch (tab) {
         ReviewWorkspaceTab.changeMap => arcCount,
         ReviewWorkspaceTab.files => fileCount,
+        ReviewWorkspaceTab.split => splitCount,
         ReviewWorkspaceTab.discussion => discussionCount,
         ReviewWorkspaceTab.validation => validationCount,
       };
@@ -1698,6 +1797,19 @@ class ReviewPage {
     }
     buffer.writeln('</div></div>');
     return buffer.toString();
+  }
+
+  /// A small banner shown atop the Files tab while it's filtered down to
+  /// one split group ([_activeSplitGroupFilePaths] non-null) -- names
+  /// which group and offers a one-click way back to the full PR. Empty
+  /// string (nothing rendered) when there's no active filter.
+  String _renderSplitGroupBanner() {
+    final title = _activeSplitGroupTitle;
+    if (title == null) return '';
+    return '<div class="split-group-banner">'
+        '<span>Reviewing split group: <strong>${_escapeHtml(title)}</strong></span>'
+        '<button class="split-clear-filter-btn">Show the whole PR</button>'
+        '</div>';
   }
 
   String _renderChangeMapPanel() {
@@ -1762,6 +1874,82 @@ class ReviewPage {
       buffer.writeln('</div></div></article>');
     }
     buffer.writeln('</div></section>');
+    return buffer.toString();
+  }
+
+  /// Renders the "Split" tab: a call-to-action if no split has been
+  /// computed yet, a loading/error state while one's in flight, or the
+  /// proposed groups (title, summary, file list) once there's a result.
+  /// Every group carries a "Review this group" button that filters the
+  /// Files tab down to just that group (see [_renderSplitGroupBanner]).
+  String _renderSplitPanel() {
+    final buffer = StringBuffer(
+      '<div class="review-panel-heading"><div><span class="review-panel-kicker">Internal only</span>'
+      '<h2>Split this PR into smaller pieces</h2>'
+      '<p>A proposed grouping for your own review process -- nothing here is ever pushed back to GitHub as real '
+      'pull requests.</p></div></div>',
+    );
+
+    if (_pullRequestId == null) {
+      buffer.writeln(
+        '<p class="split-empty">Splitting isn\'t available in preview mode.</p>',
+      );
+      return buffer.toString();
+    }
+
+    if (_splitLoading) {
+      buffer.writeln(
+        '<div class="explain-loading split-loading"><span class="spinner-small"></span>Splitting this PR…</div>',
+      );
+      return buffer.toString();
+    }
+
+    final error = _splitError;
+    if (error != null) {
+      buffer.writeln(
+        '<p class="explain-error split-error">${_escapeHtml(error)} '
+        '<button class="split-retry">Try again</button></p>',
+      );
+      return buffer.toString();
+    }
+
+    final result = _splitResult;
+    if (result == null || result.groups.isEmpty) {
+      buffer.writeln('<button class="split-run-btn">Split this PR</button>');
+      return buffer.toString();
+    }
+
+    buffer.writeln(
+      '<div class="split-actions"><button class="split-recompute-btn">Recompute</button></div>',
+    );
+    buffer.writeln('<div class="split-group-list">');
+    for (var i = 0; i < result.groups.length; i++) {
+      final group = result.groups[i];
+      final sectionsInGroup = _sections
+          .where((s) => group.filePaths.contains(s.filePath))
+          .toList();
+      final resolvedInGroup = sectionsInGroup
+          .where((s) => s.status != null)
+          .length;
+      buffer.writeln(
+        '<article class="split-group">'
+        '<div class="split-group-heading"><span>Group ${i + 1} of ${result.groups.length}</span>'
+        '<h3>${_escapeHtml(group.title)}</h3></div>'
+        '<p>${_escapeHtml(group.summary)}</p>'
+        '<div class="split-group-meta">$resolvedInGroup/${sectionsInGroup.length} sections reviewed '
+        '<i></i> ${group.filePaths.length} ${group.filePaths.length == 1 ? 'file' : 'files'}</div>'
+        '<ul class="split-group-files">',
+      );
+      for (final path in group.filePaths) {
+        buffer.writeln('<li>${_escapeHtml(path)}</li>');
+      }
+      buffer.writeln(
+        '</ul>'
+        '<button class="split-review-group-btn" data-split-group-index="$i">Review this group</button>'
+        '</article>',
+      );
+    }
+    buffer.writeln('</div>');
     return buffer.toString();
   }
 
@@ -2504,6 +2692,58 @@ class ReviewPage {
       button.addEventListener(
         'click',
         ((web.Event _) => _resetDryRun(key)).toJS,
+      );
+    }
+  }
+
+  /// Wires the Split tab: starting/retrying/recomputing a split, opening
+  /// one group as a filtered review view, and clearing that filter.
+  void _attachSplitListeners() {
+    final runButtons = outputElement.querySelectorAll(
+      'button.split-run-btn, button.split-recompute-btn, button.split-retry',
+    );
+    for (var i = 0; i < runButtons.length; i++) {
+      (runButtons.item(i) as web.HTMLButtonElement).addEventListener(
+        'click',
+        ((web.Event _) => unawaited(_splitThisPr())).toJS,
+      );
+    }
+
+    final reviewGroupButtons = outputElement.querySelectorAll(
+      'button.split-review-group-btn',
+    );
+    for (var i = 0; i < reviewGroupButtons.length; i++) {
+      final button = reviewGroupButtons.item(i) as web.HTMLButtonElement;
+      final index = int.tryParse(
+        button.getAttribute('data-split-group-index') ?? '',
+      );
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          final result = _splitResult;
+          if (result == null || index == null || index >= result.groups.length) {
+            return;
+          }
+          final group = result.groups[index];
+          _activeSplitGroupFilePaths = group.filePaths.toSet();
+          _activeSplitGroupTitle = group.title;
+          _showWorkspaceTab(ReviewWorkspaceTab.files);
+          _render();
+        }).toJS,
+      );
+    }
+
+    final clearFilterButtons = outputElement.querySelectorAll(
+      'button.split-clear-filter-btn',
+    );
+    for (var i = 0; i < clearFilterButtons.length; i++) {
+      (clearFilterButtons.item(i) as web.HTMLButtonElement).addEventListener(
+        'click',
+        ((web.Event _) {
+          _activeSplitGroupFilePaths = null;
+          _activeSplitGroupTitle = null;
+          _render();
+        }).toJS,
       );
     }
   }

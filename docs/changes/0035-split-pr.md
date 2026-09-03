@@ -1,0 +1,44 @@
+# 0035 — Split this PR into smaller pieces
+
+## What changed
+
+A new "Split" tab in the review workspace, alongside Change map/Files/Discussion/Validation. Clicking "Split this PR" asks the model to propose grouping the PR's changed files into a small number of smaller, logically independent pieces — e.g. "the new rate limiter," "tests for it," "an unrelated typo fix" — each with a title and a one-paragraph summary. Clicking "Review this group" on any of them filters the existing Files view down to just that group's files, with a banner ("Reviewing split group: X — Show the whole PR") to get back to the full diff.
+
+**These groups are purely an internal SapphireAI concept.** Nothing is ever pushed back to GitHub as real pull requests — it's a different lens on the same PR, not a new artifact on GitHub. Marking a section reviewed from inside a filtered group updates the exact same `review_states` row the full-PR view would; there's no separate review-state model for a "sub-PR."
+
+The result is cached in Supabase (`pr_splits`/`pr_split_groups`/`pr_split_group_files`) once computed, so reopening the same PR — by the same or a different reviewer — shows the same split rather than paying for a fresh LLM call every time it's opened. "Recompute" explicitly replaces it.
+
+This is Phase D from `BACKEND.md`'s own roadmap ("auto-split a big PR into an ordered story"), built now, out of sequence, ahead of Phases B and C, at the user's explicit request.
+
+## Why this needed a different design than Explain/Show usage/Dry run
+
+Every other on-demand feature built this session works by scoping the LLM request down to exactly what's selected — that's *why* they're reliable. Splitting a whole PR is inherently different: it needs to see the PR's overall shape to propose a sensible grouping, which is structurally closer to the eager, whole-PR `classify-pr` approach that kept failing in practice and got retired for exactly that reason (see `BACKEND.md`'s "Removed" section — a token-budget overflow, a lockfile blowing the budget on its own, and finally a genuine model-capability ceiling on complex nested schemas).
+
+The fix: **never send full file content to the model for this.** Only file paths, added/removed line counts, and hunk-header trailing context (the bit of surrounding code GitHub's diff format often includes on the `@@ ... @@` line itself, e.g. `class Foo {`) — all computed client-side from diffs already loaded, via a new pure function `summarizeDiff()` in `diff.dart`. This keeps the prompt's size a function of how many files changed, not how large those files are, which is what actually caused every prior overflow. A 200-file PR full of enormous generated files costs the same few KB of prompt as a 200-file PR of tiny ones.
+
+## How it fits together
+
+**Database**: `supabase/migrations/20260903120000_pr_splits.sql` — three new tables (`pr_splits`, `pr_split_groups`, `pr_split_group_files`), normalized rather than one JSON column, following the same reasoning as `ai_context_activities`/`ai_context_evidence`. Same RLS trust boundary as `sections`/`ai_contexts` (any signed-in user can read/write — a shared PR-level fact, not private opinion), plus delete (unlike the append-only `ai_contexts` family), since recomputing a split needs to replace the old one.
+
+**Backend**: `supabase/functions/split-pr/index.ts` — takes `{ files: [{ path, additions, deletions, hunkContexts? }] }`, returns `{ groups: [{ title, summary, filePaths }] }`, capped at 8 groups. Same `_shared/llm.ts` provider selection as every other function.
+
+**Frontend**:
+- `app/lib/diff.dart` — new `summarizeDiff()` computes `FileChangeStats` (additions, deletions, hunk contexts) from a file's diff text alone.
+- `app/lib/pr_split_contract.dart` / `pr_split_client.dart` — pure parsing and the Edge Function client, same split as every other feature this session.
+- `app/lib/pr_split_persistence.dart` (new) — direct Supabase table reads/writes for caching, following the manual multi-query join pattern already established in `agent_context_supabase.dart` (load the parent row, then `.inFilter()` the children, no embedded-select syntax).
+- `app/lib/review_workspace.dart` — `ReviewWorkspaceTab` gained a `split` case.
+- `app/lib/review_page.dart` — `_splitThisPr()`/`_loadCachedSplit()` drive the fetch/cache lifecycle; `_renderSplitPanel()` renders the tab; `_activeSplitGroupFilePaths` is ANDed into the existing `visibleSections` filter in `_render()` (the same mechanism the agent-context filter already uses), so "Review this group" needed no new filtering machinery, just one more condition on what already existed.
+
+## What was tested
+
+- `dart analyze`: clean.
+- `dart test`: all 106 tests pass, including new coverage — `diff_test.dart` (`summarizeDiff`: line counting, hunk-context extraction, null/empty input) and `pr_split_contract_test.dart` (parsing, missing fields, a malformed group dropped rather than throwing).
+- `deno fmt` / `deno lint` / `deno check`: clean on `split-pr/index.ts`.
+- `dart compile js`: succeeds.
+
+## What's not done / known gaps
+
+- **Real browser verification is still missing** — the same honest gap flagged in every prior explainer this session (`0032`, `0033`, `0034`) and never actually closed. The full click-through (Split this PR → see groups → Review this group → filtered Files view → Show the whole PR) has been reasoned through and compiled, never driven in an actual browser.
+- **The response isn't re-validated against the input file list.** The prompt asks the model to place every input file in exactly one group, but nothing checks that afterward — a file the model drops entirely would just be invisible from the Split tab (though still fully visible and reviewable in the normal, unfiltered Files tab, so nothing is actually lost, just not split). Worth adding a fallback "Other changes" group for any file that doesn't land in one, if this proves to be a real problem.
+- **No guided, ordered walkthrough.** The original Phase D plan described presenting groups "one at a time, head to tail." What shipped lets a reviewer pick any group via "Review this group," with no forced sequence, no cross-group progress tracking, and no "mark this group done, move to the next" flow.
+- **A very large PR (hundreds of files) could still, in principle, hit a provider's budget** even with per-file stats kept tiny — `split-pr` caps at 200 files server-side, and the frontend doesn't currently trim before sending. Not expected to matter at realistic PR sizes, but not proven against a real huge PR either.
