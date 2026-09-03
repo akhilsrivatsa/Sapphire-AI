@@ -20,8 +20,15 @@ class SplitPrUnavailable implements Exception {
 class SplitPrClient {
   const SplitPrClient();
 
+  /// [aiHintByFilePath] and [overallGoalHints] are optional, real
+  /// captured AI agent context (Phase 11) -- present only for a PR that
+  /// was actually built with a coding agent whose session got captured.
+  /// See `supabase/functions/split-pr/index.ts` for how they're used to
+  /// ground the split in the PR's real intent.
   Future<PrSplitResult> splitPr({
     required Map<String, FileChangeStats> statsByFilePath,
+    Map<String, String> aiHintByFilePath = const {},
+    List<String> overallGoalHints = const [],
   }) async {
     try {
       final response = await supabase.functions.invoke(
@@ -34,9 +41,11 @@ class SplitPrClient {
                   'additions': entry.value.additions,
                   'deletions': entry.value.deletions,
                   'hunkContexts': entry.value.hunkContexts,
+                  'aiHint': ?aiHintByFilePath[entry.key],
                 },
               )
               .toList(),
+          'overallGoalHints': overallGoalHints,
         },
       );
       return parseSplitPrResult(response.data as Map<String, dynamic>);

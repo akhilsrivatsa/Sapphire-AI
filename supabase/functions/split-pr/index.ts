@@ -19,6 +19,15 @@
 // Provider (Gemini or Groq) is selected by ../_shared/llm.ts, not
 // decided here.
 //
+// Optionally enriched with real captured AI agent context (Phase 11 --
+// ai_contexts/ai_context_activities/ai_context_evidence, already loaded
+// client-side for the review page's agent-context filter). When a PR was
+// built with a coding agent, its captured prompt/outcome summaries are a
+// much better signal for "what is this PR actually trying to do" and
+// "which layer does this file belong to" than file stats alone -- still
+// short, already-bounded strings, so including them doesn't reintroduce
+// the token-budget problem full file content caused.
+//
 // Relies on Supabase's own "Verify JWT" setting (on by default for new
 // functions) to reject anyone who isn't signed in to SapphireAI before
 // this code even runs -- no need to re-check that here.
@@ -56,10 +65,19 @@ interface FileStat {
   /// about *where* in the file something changed, without needing the
   /// diff body itself.
   hunkContexts: string[];
+  /// A short excerpt of captured AI agent context for this file, if any
+  /// (e.g. that section's outcome summary) -- optional, only present
+  /// when this PR actually has agent context captured for it.
+  aiHint: string | null;
 }
 
 interface SplitRequest {
   files: FileStat[];
+  /// Distinct prompts/reasoning summaries captured across this PR's agent
+  /// context, if any -- the closest real signal for "what was this PR as
+  /// a whole actually trying to do", grounding the split in the PR's
+  /// real intent instead of guessing purely from file names and stats.
+  overallGoalHints: string[];
 }
 
 // A PR with more files than this is truncated rather than sent in full --
@@ -68,34 +86,99 @@ interface SplitRequest {
 // the prompt without limit either.
 const MAX_FILES = 200;
 
-function buildPrompt(files: FileStat[]): string {
+function buildPrompt(request: SplitRequest): string {
   const budget = maxPromptChars();
   const lines: string[] = [];
   let used = 0;
-  for (const file of files) {
+  for (const file of request.files) {
     const context = file.hunkContexts.length
       ? ` -- ${file.hunkContexts.join(" | ")}`
       : "";
+    const hint = file.aiHint ? ` [agent: ${file.aiHint}]` : "";
     const line =
-      `${file.path} (+${file.additions}/-${file.deletions})${context}`;
+      `${file.path} (+${file.additions}/-${file.deletions})${context}${hint}`;
     if (used + line.length > budget) break;
     lines.push(line);
     used += line.length + 1;
   }
 
+  const goalSection = request.overallGoalHints.length
+    ? `What the PR's own captured AI agent context says it was trying to do:\n${
+      request.overallGoalHints.map((g) => `- ${g}`).join("\n")
+    }\n\n`
+    : "";
+
   return (
-    "Here is every changed file in a pull request, with its added/removed line counts and (where available) " +
-    `the surrounding function/class context each of its changed hunks falls in:\n\n${
+    `${goalSection}Here is every changed file in a pull request, with its added/removed line counts, (where ` +
+    "available) the surrounding function/class context each of its changed hunks falls in, and (where available) " +
+    `a hint from that file's own captured agent context:\n\n${
       lines.join("\n")
     }\n\n` +
     "First, write a short plain-English summary of what this whole pull request does, as if describing it to " +
-    "someone who hasn't looked at it yet. Then propose splitting the files into a small number of smaller, " +
-    'logically independent groups that could each be reviewed on their own -- e.g. "the new rate limiter", ' +
-    '"tests for it", "an unrelated typo fix". Group by what the change is actually doing, not just by folder. ' +
-    "A file that's only tangentially related to everything else can be its own small group rather than " +
-    "force-fit elsewhere. Order the groups as the sequence you'd recommend reviewing them in -- foundational/" +
-    "shared changes before the things that build on them. Every input file must appear in exactly one group."
+    "someone who hasn't looked at it yet -- ground this in the agent context above if it was provided, rather " +
+    "than guessing purely from file names.\n\n" +
+    "Then decide which of two shapes actually fits this PR, and propose groups in that shape:\n\n" +
+    "1. If the PR bundles multiple, mostly-unrelated changes: split into separate, non-overlapping clusters, " +
+    'each file in exactly one group -- e.g. "the new rate limiter", "tests for it", "an unrelated typo fix". A ' +
+    "file only tangentially related to everything else can be its own small group rather than force-fit " +
+    "elsewhere.\n\n" +
+    "2. If the PR is really building one feature end-to-end: instead propose overlapping depth passes through " +
+    "the same feature -- start with the shape of the change (types, interfaces, scaffolding), then successively " +
+    "deeper layers (core logic, integration/wiring, callers), where a file relevant to more than one layer can " +
+    "appear in more than one group's filePaths. Name each layer after what it actually is in this PR, not a " +
+    "fixed template -- don't force a file into a layer it doesn't belong to just to fill one out.\n\n" +
+    "Either way: order the groups as the sequence you'd recommend reviewing them in -- foundational/shared " +
+    "changes before the things that build on them -- and make sure every input file appears in at least one " +
+    "group."
   );
+}
+
+interface SplitPrGroup {
+  filePaths?: unknown;
+  [key: string]: unknown;
+}
+
+interface SplitPrResponse {
+  groups?: unknown;
+  [key: string]: unknown;
+}
+
+/// The model is only *asked* to place every input file in at least one
+/// group -- found live, it doesn't reliably do that (a real test run
+/// silently dropped more than half the input files from the response).
+/// Rather than trust compliance, this deterministically checks afterward
+/// and appends a fallback "Other changes" group for anything missed, so
+/// a file is never just silently absent from the Split tab.
+function fillMissingFiles(parsed: unknown, allPaths: string[]): unknown {
+  if (typeof parsed !== "object" || parsed === null) return parsed;
+  const response = parsed as SplitPrResponse;
+  const groups = Array.isArray(response.groups)
+    ? response.groups as SplitPrGroup[]
+    : [];
+
+  const covered = new Set<string>();
+  for (const group of groups) {
+    if (!Array.isArray(group.filePaths)) continue;
+    for (const path of group.filePaths) {
+      if (typeof path === "string") covered.add(path);
+    }
+  }
+
+  const missing = allPaths.filter((path) => !covered.has(path));
+  if (missing.length === 0) return parsed;
+
+  return {
+    ...response,
+    groups: [
+      ...groups,
+      {
+        title: "Other changes",
+        summary:
+          "Files not placed in another group by the model -- included here so nothing is silently left out.",
+        filePaths: missing,
+      },
+    ],
+  };
 }
 
 const SPLIT_SCHEMA: JsonSchema = {
@@ -105,12 +188,12 @@ const SPLIT_SCHEMA: JsonSchema = {
       type: "string",
       maxLength: 500,
       description:
-        "plain-English summary of what the whole pull request does, before it's broken into groups",
+        "plain-English summary of what the whole pull request does, before it's broken into groups -- grounded in any provided agent context",
     },
     groups: {
       type: "array",
       description:
-        "at most 8 groups, ordered as the recommended review sequence; every input file path must appear in exactly one group's filePaths",
+        "at most 8 groups, ordered as the recommended review sequence; every input file path must appear in at least one group's filePaths -- more than one when the split is depth-layered rather than clustered by concern",
       items: {
         type: "object",
         properties: {
@@ -123,7 +206,7 @@ const SPLIT_SCHEMA: JsonSchema = {
             type: "string",
             maxLength: 400,
             description:
-              "plain-English summary of what this specific group of changes does",
+              "plain-English summary of what this specific group of changes does, or what to focus on in this pass if this is a depth layer",
           },
           filePaths: {
             type: "array",
@@ -141,13 +224,13 @@ Deno.serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
-  let files: FileStat[];
+  let request: SplitRequest;
   try {
     const body = await req.json();
     if (!Array.isArray(body.files) || body.files.length === 0) {
       throw new Error("invalid request");
     }
-    files = body.files
+    const files: FileStat[] = body.files
       .slice(0, MAX_FILES)
       .filter((f: unknown): f is FileStat =>
         typeof (f as FileStat)?.path === "string" &&
@@ -161,13 +244,23 @@ Deno.serve(async (req) => {
         hunkContexts: Array.isArray(f.hunkContexts)
           ? f.hunkContexts.filter((c) => typeof c === "string").slice(0, 5)
           : [],
+        aiHint: typeof f.aiHint === "string" && f.aiHint.trim()
+          ? f.aiHint.trim().slice(0, 300)
+          : null,
       }));
     if (files.length === 0) throw new Error("invalid request");
+    const overallGoalHints: string[] = Array.isArray(body.overallGoalHints)
+      ? body.overallGoalHints
+        .filter((g: unknown) => typeof g === "string" && g.trim())
+        .map((g: string) => g.trim().slice(0, 400))
+        .slice(0, 8)
+      : [];
+    request = { files, overallGoalHints };
   } catch {
     return jsonResponse(
       {
         error:
-          "Expected { files: [{ path, additions, deletions, hunkContexts? }] } in the request body.",
+          "Expected { files: [{ path, additions, deletions, hunkContexts?, aiHint? }], overallGoalHints? } in the request body.",
       },
       400,
     );
@@ -176,14 +269,19 @@ Deno.serve(async (req) => {
   try {
     const parsed = await generateStructuredJson({
       systemInstruction:
-        "You are helping a human reviewer split a pull request into smaller, independently reviewable logical " +
-        "pieces -- purely for their own review process, not something pushed back to GitHub. Group by what the " +
-        "code actually does, not just file location. Be terse and concrete.",
-      prompt: buildPrompt(files),
+        "You are helping a human reviewer split a pull request into smaller, independently reviewable pieces -- " +
+        "purely for their own review process, not something pushed back to GitHub. When real captured agent " +
+        "context is provided, ground your summary and grouping in what it actually says the PR was trying to " +
+        "do, rather than guessing purely from file names. Be terse and concrete.",
+      prompt: buildPrompt(request),
       schemaName: "split_pr",
       schema: SPLIT_SCHEMA,
     });
-    return jsonResponse(parsed);
+    const filled = fillMissingFiles(
+      parsed,
+      request.files.map((f) => f.path),
+    );
+    return jsonResponse(filled);
   } catch (e) {
     if (e instanceof LlmNotConfigured) {
       return jsonResponse({ error: "not_configured", message: e.message }, 501);

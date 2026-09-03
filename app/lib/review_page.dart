@@ -441,6 +441,8 @@ class ReviewPage {
       };
       final result = await _splitPrClient.splitPr(
         statsByFilePath: statsByFilePath,
+        aiHintByFilePath: _aiHintByFilePath(),
+        overallGoalHints: _overallGoalHints(),
       );
       _splitResult = result;
       final pullRequestId = _pullRequestId;
@@ -461,6 +463,37 @@ class ReviewPage {
       _splitLoading = false;
       _render();
     }
+  }
+
+  /// One short hint per file, drawn from this PR's real captured AI
+  /// agent context (Phase 11 -- already loaded into
+  /// [_agentContextBySectionId] for the review page's agent-context
+  /// filter, not a new fetch). Empty for a PR with no captured context
+  /// at all, which is most PRs -- `split-pr` treats this as fully
+  /// optional. Only the first captured section per file is used, since
+  /// this is meant as a cheap grounding hint, not an exhaustive summary.
+  Map<String, String> _aiHintByFilePath() {
+    final hints = <String, String>{};
+    for (final section in _sections) {
+      if (hints.containsKey(section.filePath)) continue;
+      final context = _agentContextBySectionId[section.id];
+      if (context == null || context.outcomeSummary.isEmpty) continue;
+      hints[section.filePath] = context.outcomeSummary;
+    }
+    return hints;
+  }
+
+  /// Distinct prompts captured across this PR's agent context -- the
+  /// closest real signal for "what was this PR as a whole actually
+  /// trying to do". Empty for a PR with no captured context.
+  List<String> _overallGoalHints() {
+    final hints = <String>{};
+    for (final context in _agentContextBySectionId.values) {
+      if (context.prompt.isEmpty) continue;
+      hints.add(context.prompt);
+      if (hints.length >= 8) break;
+    }
+    return hints.toList();
   }
 
   /// The one action that reveals the Split view -- clicking the entry
