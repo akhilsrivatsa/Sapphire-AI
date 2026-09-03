@@ -178,6 +178,16 @@ class ReviewPage {
   bool _splitLoading = false;
   String? _splitError;
 
+  /// Whether the reviewer has ever asked to see the Split view this page
+  /// load -- false means the "Split" tab isn't even shown in the tab bar
+  /// (see `_renderReviewToolbar`), only a small "Split this PR" entry
+  /// point in the Files toolbar. [load] does still quietly check Supabase
+  /// for a previously-computed split in the background regardless of
+  /// this flag (restoring old state on load, same as review status or
+  /// agent context already do, isn't itself "unsolicited output") -- but
+  /// nothing is ever *shown* until this becomes true.
+  bool _splitViewRequested = false;
+
   /// When a reviewer is reviewing one split group specifically (via
   /// "Review this group" on the Split tab), the Files tab is filtered
   /// down to just that group's file paths -- null means no filter, show
@@ -453,6 +463,22 @@ class ReviewPage {
     }
   }
 
+  /// The one action that reveals the Split view -- clicking the entry
+  /// button in the Files toolbar. Switches to the tab and, if nothing's
+  /// been computed or loaded for this PR yet, kicks off the split
+  /// immediately (skipping a redundant second click for the common
+  /// first-time case); if a result already loaded quietly in the
+  /// background (see [_loadCachedSplit]), it's just shown.
+  void _activateSplitView() {
+    _splitViewRequested = true;
+    _workspaceTab = ReviewWorkspaceTab.split;
+    if (_splitResult == null && !_splitLoading && _splitError == null) {
+      unawaited(_splitThisPr());
+    } else {
+      _render();
+    }
+  }
+
   void _renderPreservingScroll() {
     final currentMain =
         outputElement.querySelector('.main-content') as web.HTMLElement?;
@@ -704,6 +730,7 @@ class ReviewPage {
     );
     buffer.writeln(_renderContextFilters());
     buffer.writeln(_renderSplitGroupBanner());
+    buffer.writeln(_renderSplitEntryButton());
 
     // Group files by folder (everything before the last "/") so related
     // files sit together and can be collapsed as one unit — the point is
@@ -1762,6 +1789,10 @@ class ReviewPage {
       '<nav class="review-workspace-tabs" role="tablist" aria-label="Pull request views">',
     );
     for (final tab in ReviewWorkspaceTab.values) {
+      // The Split tab is only shown once explicitly requested (see
+      // `_splitViewRequested`'s doc comment) -- it never just appears in
+      // the tab bar on its own for every PR.
+      if (tab == ReviewWorkspaceTab.split && !_splitViewRequested) continue;
       final selected = tab == _workspaceTab;
       final count = switch (tab) {
         ReviewWorkspaceTab.changeMap => arcCount,
@@ -1797,6 +1828,19 @@ class ReviewPage {
     }
     buffer.writeln('</div></div>');
     return buffer.toString();
+  }
+
+  /// The only way the Split tab becomes visible at all -- a small,
+  /// discoverable entry point in the Files toolbar, shown only while the
+  /// Split view hasn't been requested yet. Not shown in preview mode
+  /// either, since splitting isn't available there (see
+  /// `_renderSplitPanel`). Clicking it is the one "request" that
+  /// [_splitViewRequested] gates on.
+  String _renderSplitEntryButton() {
+    if (_splitViewRequested || _pullRequestId == null) return '';
+    return '<div class="split-entry">'
+        '<button class="split-entry-btn">Split this PR into smaller pieces</button>'
+        '</div>';
   }
 
   /// A small banner shown atop the Files tab while it's filtered down to
@@ -2706,9 +2750,18 @@ class ReviewPage {
     }
   }
 
-  /// Wires the Split tab: starting/retrying/recomputing a split, opening
-  /// one group as a filtered review view, and clearing that filter.
+  /// Wires the Split tab: revealing it in the first place, starting/
+  /// retrying/recomputing a split, opening one group as a filtered
+  /// review view, and clearing that filter.
   void _attachSplitListeners() {
+    final entryButtons = outputElement.querySelectorAll('button.split-entry-btn');
+    for (var i = 0; i < entryButtons.length; i++) {
+      (entryButtons.item(i) as web.HTMLButtonElement).addEventListener(
+        'click',
+        ((web.Event _) => _activateSplitView()).toJS,
+      );
+    }
+
     final runButtons = outputElement.querySelectorAll(
       'button.split-run-btn, button.split-recompute-btn, button.split-retry',
     );
