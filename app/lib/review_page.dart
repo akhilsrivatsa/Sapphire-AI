@@ -13,6 +13,7 @@ import 'auth.dart';
 import 'brand.dart';
 import 'demo_review.dart';
 import 'diff.dart';
+import 'dry_run.dart';
 import 'explain_block.dart';
 import 'find_usage.dart';
 import 'github_pr_control.dart';
@@ -35,6 +36,10 @@ import 'user_profile_data.dart';
 void _setHtml(web.HTMLElement element, String html) {
   element.innerHTML = html.toJS;
 }
+
+/// Which of the selection toolbar's actions was clicked -- see
+/// [ReviewPage._actOnSelection].
+enum _SelectionAction { explain, usage, dryRun }
 
 /// Drives the review page for one PR: fetches its changed files, splits
 /// them into reviewable sections, and renders the interactive review UI —
@@ -79,6 +84,7 @@ class ReviewPage {
   List<ChangedFile> _files = [];
   final ExplainBlockClient _explainBlockClient = const ExplainBlockClient();
   final FindUsageClient _findUsageClient = const FindUsageClient();
+  final DryRunClient _dryRunClient = const DryRunClient();
   final GitHubPullRequestControlClient _pullRequestControlClient =
       const GitHubPullRequestControlClient();
 
@@ -101,6 +107,23 @@ class ReviewPage {
   final Set<String> _usageLoadingKeys = {};
   final Map<String, String> _usageErrorsByKey = {};
   final Map<String, String> _usageVariableByKey = {};
+
+  /// "Dry run" state, keyed the same way as explain/usage above. Unlike
+  /// those, opening a dry run doesn't fetch anything by itself --
+  /// [_dryRunRequestedKeys] just marks that the panel's dry-run section
+  /// should render at all (starting with the sample-input form); a real
+  /// request only fires once the reviewer clicks "Run" or "Generate
+  /// sample data". [_dryRunStepIndexByKey] is which step of an already-
+  /// fetched result is currently shown -- "Next"/"Prev" only change this,
+  /// never re-fetch. [_dryRunInputsTextByKey] remembers the freeform
+  /// input text a request actually used, so "Try again" after a failure
+  /// retries with the same inputs instead of losing them.
+  final Set<String> _dryRunRequestedKeys = {};
+  final Map<String, DryRunResult> _dryRunResultsByKey = {};
+  final Set<String> _dryRunLoadingKeys = {};
+  final Map<String, String> _dryRunErrorsByKey = {};
+  final Map<String, int> _dryRunStepIndexByKey = {};
+  final Map<String, String?> _dryRunInputsTextByKey = {};
 
   /// What each explain key actually refers to -- recorded the moment a
   /// request starts, so a later retry or variable-trace click can look
@@ -691,6 +714,7 @@ class ReviewPage {
     _attachGroupToggleListeners();
     _attachAgentContextListeners();
     _attachExplainListeners();
+    _attachDryRunListeners();
     _attachFilterListeners();
     _attachWorkspaceTabListeners();
     _attachReviewerAccountListeners();
@@ -2404,6 +2428,86 @@ class ReviewPage {
     }
   }
 
+  /// Wires every control inside a "dry run" section: running with typed
+  /// or AI-generated inputs, retrying after a failure, stepping through
+  /// an already-fetched result, and clearing a result to edit inputs.
+  void _attachDryRunListeners() {
+    final runButtons = outputElement.querySelectorAll('button.dryrun-run-btn');
+    for (var i = 0; i < runButtons.length; i++) {
+      final button = runButtons.item(i) as web.HTMLButtonElement;
+      final key = button.getAttribute('data-dryrun-key')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          final input =
+              outputElement.querySelector(
+                    'input.dryrun-input[data-dryrun-key="${_cssEscape(key)}"]',
+                  )
+                  as web.HTMLInputElement?;
+          final text = input?.value.trim();
+          _runDryRun(
+            key,
+            inputsText: (text == null || text.isEmpty) ? null : text,
+          );
+        }).toJS,
+      );
+    }
+
+    final generateButtons = outputElement.querySelectorAll(
+      'button.dryrun-generate-btn',
+    );
+    for (var i = 0; i < generateButtons.length; i++) {
+      final button = generateButtons.item(i) as web.HTMLButtonElement;
+      final key = button.getAttribute('data-dryrun-key')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) => _runDryRun(key, inputsText: null)).toJS,
+      );
+    }
+
+    final retryButtons = outputElement.querySelectorAll('button.dryrun-retry');
+    for (var i = 0; i < retryButtons.length; i++) {
+      final button = retryButtons.item(i) as web.HTMLButtonElement;
+      final key = button.getAttribute('data-dryrun-key')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) =>
+                _runDryRun(key, inputsText: _dryRunInputsTextByKey[key]))
+            .toJS,
+      );
+    }
+
+    final prevButtons = outputElement.querySelectorAll('button.dryrun-prev');
+    for (var i = 0; i < prevButtons.length; i++) {
+      final button = prevButtons.item(i) as web.HTMLButtonElement;
+      final key = button.getAttribute('data-dryrun-key')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) => _stepDryRun(key, -1)).toJS,
+      );
+    }
+
+    final nextButtons = outputElement.querySelectorAll('button.dryrun-next');
+    for (var i = 0; i < nextButtons.length; i++) {
+      final button = nextButtons.item(i) as web.HTMLButtonElement;
+      final key = button.getAttribute('data-dryrun-key')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) => _stepDryRun(key, 1)).toJS,
+      );
+    }
+
+    final resetButtons = outputElement.querySelectorAll('button.dryrun-reset');
+    for (var i = 0; i < resetButtons.length; i++) {
+      final button = resetButtons.item(i) as web.HTMLButtonElement;
+      final key = button.getAttribute('data-dryrun-key')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) => _resetDryRun(key)).toJS,
+      );
+    }
+  }
+
   /// Scrolls the diff line at [filePath]/[line] into view and briefly
   /// flashes it -- how clicking a "show usage" result actually points a
   /// reviewer at the real code, rather than just naming a file and line
@@ -2528,8 +2632,8 @@ class ReviewPage {
   /// Creates the floating selection toolbar the first time it's needed
   /// and appends it directly to `document.body` -- not inside
   /// [outputElement], so it's never destroyed by a full-page [_render].
-  /// Its two buttons' click listeners are attached here, once, for the
-  /// same reason.
+  /// Its buttons' click listeners are attached here, once, for the same
+  /// reason.
   void _ensureSelectionToolbar() {
     if (_selectionToolbarElement != null) return;
     final toolbar = web.document.createElement('div') as web.HTMLDivElement;
@@ -2537,6 +2641,7 @@ class ReviewPage {
     _setHtml(
       toolbar,
       '<button class="selection-toolbar-btn" data-selection-action="explain">Explain</button>'
+      '<button class="selection-toolbar-btn" data-selection-action="dryrun">Dry run</button>'
       '<button class="selection-toolbar-btn selection-toolbar-usage" data-selection-action="usage">Show usage</button>',
     );
     web.document.body?.appendChild(toolbar);
@@ -2544,16 +2649,23 @@ class ReviewPage {
     final explainBtn =
         toolbar.querySelector('[data-selection-action="explain"]')
             as web.HTMLButtonElement;
+    final dryRunBtn =
+        toolbar.querySelector('[data-selection-action="dryrun"]')
+            as web.HTMLButtonElement;
     final usageBtn =
         toolbar.querySelector('[data-selection-action="usage"]')
             as web.HTMLButtonElement;
     explainBtn.addEventListener(
       'click',
-      ((web.Event _) => _actOnSelection()).toJS,
+      ((web.Event _) => _actOnSelection(_SelectionAction.explain)).toJS,
+    );
+    dryRunBtn.addEventListener(
+      'click',
+      ((web.Event _) => _actOnSelection(_SelectionAction.dryRun)).toJS,
     );
     usageBtn.addEventListener(
       'click',
-      ((web.Event _) => _actOnSelection(asUsage: true)).toJS,
+      ((web.Event _) => _actOnSelection(_SelectionAction.usage)).toJS,
     );
 
     _selectionToolbarElement = toolbar;
@@ -2579,12 +2691,14 @@ class ReviewPage {
     _selectionToolbarElement?.style.display = 'none';
   }
 
-  /// Runs whatever the reviewer just clicked in the selection toolbar --
-  /// "Explain" if [asUsage] is false, "Show usage" (find every real place
-  /// the selected name is used across the PR, and how its value flows
-  /// across them) if true. Clears the browser's visual selection since
-  /// it's now been acted on.
-  void _actOnSelection({bool asUsage = false}) {
+  /// Runs whatever the reviewer just clicked in the selection toolbar.
+  /// "Explain" and "Show usage" both fire their request immediately;
+  /// "Dry run" only opens the panel's sample-input form -- the actual
+  /// simulation waits for an explicit "Run" or "Generate sample data"
+  /// click (see [_runDryRun]), since unlike the other two, it depends on
+  /// input the reviewer hasn't provided yet. Clears the browser's visual
+  /// selection either way, since it's now been acted on.
+  void _actOnSelection(_SelectionAction action) {
     final pending = _pendingSelection;
     if (pending == null) return;
     _hideSelectionToolbar();
@@ -2597,19 +2711,40 @@ class ReviewPage {
       endLine: pending.endLine,
     );
     _openExplainSectionIds.add(key);
-    if (asUsage) {
-      unawaited(_fetchUsage(key, variableName: pending.selectedText));
-    } else {
-      unawaited(
-        _fetchExplanation(
-          key,
-          filePath: pending.filePath,
-          startLine: pending.startLine,
-          endLine: pending.endLine,
-        ),
-      );
+    switch (action) {
+      case _SelectionAction.explain:
+        unawaited(
+          _fetchExplanation(
+            key,
+            filePath: pending.filePath,
+            startLine: pending.startLine,
+            endLine: pending.endLine,
+          ),
+        );
+      case _SelectionAction.usage:
+        unawaited(_fetchUsage(key, variableName: pending.selectedText));
+      case _SelectionAction.dryRun:
+        _dryRunRequestedKeys.add(key);
     }
     _render();
+    _scrollToPanel(key);
+  }
+
+  /// Scrolls a just-opened selection panel into view -- it's rendered at
+  /// the end of its file's whole diff block (see
+  /// `_renderOpenSelectionPanelsForFile`), which for a large file can be
+  /// well below the current scroll position. Without this, the panel
+  /// still renders correctly (even the loading state, immediately), but
+  /// a reviewer who doesn't happen to scroll down sees no visible change
+  /// at all -- found live, this is exactly what made "Show usage" look
+  /// like it wasn't doing anything.
+  void _scrollToPanel(String key) {
+    final panel =
+        outputElement.querySelector('[data-panel-key="${_cssEscape(key)}"]')
+            as web.HTMLElement?;
+    panel?.scrollIntoView(
+      web.ScrollIntoViewOptions(behavior: 'smooth', block: 'nearest'),
+    );
   }
 
   /// Whether [filePath] has any chance of resolving real content --
@@ -2727,6 +2862,95 @@ class ReviewPage {
       _usageLoadingKeys.remove(key);
       _renderPreservingScroll();
     }
+  }
+
+  /// Starts a dry-run simulation for [key] -- looks up what it's actually
+  /// about via [_explainTargetsByKey] (set once, the moment the panel was
+  /// opened, regardless of which action first opened it), records
+  /// [inputsText] so a later retry can reuse it, and kicks off the fetch.
+  /// Does nothing if [key] isn't a real open panel, which shouldn't
+  /// happen but guards against a stale button reference.
+  void _runDryRun(String key, {String? inputsText}) {
+    final target = _explainTargetsByKey[key];
+    if (target == null) return;
+    _dryRunInputsTextByKey[key] = inputsText;
+    unawaited(
+      _fetchDryRun(
+        key,
+        filePath: target.filePath,
+        startLine: target.startLine,
+        endLine: target.endLine,
+        inputsText: inputsText,
+      ),
+    );
+  }
+
+  Future<void> _fetchDryRun(
+    String key, {
+    required String filePath,
+    required int startLine,
+    required int endLine,
+    String? inputsText,
+  }) async {
+    _dryRunLoadingKeys.add(key);
+    _dryRunErrorsByKey.remove(key);
+    _renderPreservingScroll();
+
+    try {
+      final file = _files.firstWhere(
+        (f) => f.path == filePath,
+        orElse: () => throw StateError('file not found'),
+      );
+      final content = await resolveRawContent(file);
+      if (content == null) {
+        throw const DryRunUnavailable(
+          'This file\'s content could not be loaded.',
+        );
+      }
+      final result = await _dryRunClient.dryRun(
+        filePath: filePath,
+        content: content,
+        startLine: startLine,
+        endLine: endLine,
+        inputsText: inputsText,
+      );
+      _dryRunResultsByKey[key] = result;
+      _dryRunStepIndexByKey[key] = 0;
+    } on DryRunUnavailable catch (e) {
+      _dryRunErrorsByKey[key] = e.message;
+    } catch (_) {
+      _dryRunErrorsByKey[key] = 'Could not run a simulation right now.';
+    } finally {
+      _dryRunLoadingKeys.remove(key);
+      _renderPreservingScroll();
+    }
+  }
+
+  /// Moves the currently-shown step of an already-fetched dry run by
+  /// [delta] (+1/-1 for Next/Prev) -- never re-fetches, just changes
+  /// which pre-computed step is displayed, then highlights that step's
+  /// real line the same way a "show usage" result does.
+  void _stepDryRun(String key, int delta) {
+    final result = _dryRunResultsByKey[key];
+    if (result == null || result.steps.isEmpty) return;
+    final current = _dryRunStepIndexByKey[key] ?? 0;
+    final next = (current + delta).clamp(0, result.steps.length - 1);
+    if (next == current) return;
+    _dryRunStepIndexByKey[key] = next;
+    final target = _explainTargetsByKey[key];
+    _renderPreservingScroll();
+    if (target != null) {
+      _highlightDiffLine(target.filePath, result.steps[next].line);
+    }
+  }
+
+  /// Clears an already-fetched dry-run result for [key] so the
+  /// sample-input form reappears -- lets a reviewer try different inputs
+  /// without losing their place elsewhere on the page.
+  void _resetDryRun(String key) {
+    _dryRunResultsByKey.remove(key);
+    _dryRunStepIndexByKey.remove(key);
+    _render();
   }
 
   /// Wires the segmented queue filters and the empty-state reset button.
@@ -3146,7 +3370,9 @@ class ReviewPage {
   /// need this, since the section itself is already visually anchored
   /// where this panel appears.
   String _renderExplainPanel(String key, {String? headerLabel}) {
-    final buffer = StringBuffer('<div class="explain-panel">');
+    final buffer = StringBuffer(
+      '<div class="explain-panel" data-panel-key="${_escapeHtml(key)}">',
+    );
     if (headerLabel != null) {
       buffer.writeln('<div class="explain-panel-header">'
           '<span>${_escapeHtml(headerLabel)}</span>'
@@ -3172,6 +3398,7 @@ class ReviewPage {
     }
 
     buffer.write(_renderUsageResult(key));
+    buffer.write(_renderDryRunResult(key));
 
     buffer.writeln('</div>');
     return buffer.toString();
@@ -3262,6 +3489,96 @@ class ReviewPage {
         );
       }
     }
+    buffer.writeln('</div>');
+    return buffer.toString();
+  }
+
+  /// The "dry run" half of [_renderExplainPanel]: nothing at all unless
+  /// this key's panel was opened via the "Dry run" toolbar action; then a
+  /// loading state, an error with retry, the sample-input form (before a
+  /// simulation has been run), or the current step of an already-fetched
+  /// simulation with Prev/Next/Edit-inputs controls. Every simulated
+  /// result is explicitly labeled as such -- this is the model narrating
+  /// plausible behavior, not real code execution.
+  String _renderDryRunResult(String key) {
+    if (!_dryRunRequestedKeys.contains(key)) return '';
+    final buffer = StringBuffer('<div class="dryrun-panel">');
+    buffer.writeln(
+      '<h4>Dry run <span class="dryrun-simulated-tag">simulated, not real execution</span></h4>',
+    );
+
+    if (_dryRunLoadingKeys.contains(key)) {
+      buffer.writeln(
+        '<div class="explain-loading dryrun-loading"><span class="spinner-small"></span>Simulating…</div>',
+      );
+      buffer.writeln('</div>');
+      return buffer.toString();
+    }
+
+    final error = _dryRunErrorsByKey[key];
+    if (error != null) {
+      buffer.writeln(
+        '<p class="explain-error dryrun-error">${_escapeHtml(error)} '
+        '<button class="dryrun-retry" data-dryrun-key="$key">Try again</button></p>',
+      );
+      buffer.writeln('</div>');
+      return buffer.toString();
+    }
+
+    final result = _dryRunResultsByKey[key];
+    if (result == null) {
+      buffer.writeln(
+        '<div class="dryrun-input-row">'
+        '<input type="text" class="dryrun-input" data-dryrun-key="$key" '
+        'placeholder="e.g. amount = &#39;12.50&#39;, count = 3 (optional)">'
+        '<button class="dryrun-run-btn" data-dryrun-key="$key">Run</button>'
+        '<button class="dryrun-generate-btn" data-dryrun-key="$key">Generate sample data</button>'
+        '</div>',
+      );
+      buffer.writeln('</div>');
+      return buffer.toString();
+    }
+
+    if (result.inputs.isNotEmpty) {
+      buffer.writeln(
+        '<p class="dryrun-inputs-used">Using: ${result.inputs.map((i) => '<code>${_escapeHtml(i.name)} = ${_escapeHtml(i.value)}</code>').join(', ')}</p>',
+      );
+    }
+
+    if (result.steps.isEmpty) {
+      buffer.writeln(
+        '<p class="usage-empty">The simulation didn\'t produce any steps.</p>',
+      );
+    } else {
+      final stepIndex = (_dryRunStepIndexByKey[key] ?? 0).clamp(
+        0,
+        result.steps.length - 1,
+      );
+      final step = result.steps[stepIndex];
+      buffer.writeln(
+        '<div class="dryrun-step">'
+        '<div class="dryrun-step-meta">Step ${stepIndex + 1} of ${result.steps.length} — line ${step.line}</div>'
+        '<p class="dryrun-step-note">${_escapeHtml(step.note)}</p>',
+      );
+      if (step.variables.isNotEmpty) {
+        buffer.writeln('<ul class="dryrun-vars">');
+        for (final variable in step.variables) {
+          buffer.writeln(
+            '<li><code>${_escapeHtml(variable.name)}</code> = ${_escapeHtml(variable.value)}</li>',
+          );
+        }
+        buffer.writeln('</ul>');
+      }
+      buffer.writeln('</div>');
+      buffer.writeln(
+        '<div class="dryrun-nav">'
+        '<button class="dryrun-prev" data-dryrun-key="$key"${stepIndex == 0 ? ' disabled' : ''}>← Prev</button>'
+        '<button class="dryrun-next" data-dryrun-key="$key"${stepIndex == result.steps.length - 1 ? ' disabled' : ''}>Next →</button>'
+        '<button class="dryrun-reset" data-dryrun-key="$key">Edit inputs</button>'
+        '</div>',
+      );
+    }
+
     buffer.writeln('</div>');
     return buffer.toString();
   }

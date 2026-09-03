@@ -3286,6 +3286,142 @@ summary:focus-visible {
   line-height: 1.55;
 }
 
+.dryrun-panel {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid #e3e0f7;
+}
+
+.dryrun-panel h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0 0 8px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--faint);
+}
+
+.dryrun-simulated-tag {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.dryrun-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dryrun-input {
+  flex: 1 1 200px;
+  min-width: 140px;
+  padding: 5px 8px;
+  border: 1px solid #d6d1f0;
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--ink, #1c1f26);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+}
+
+.dryrun-run-btn,
+.dryrun-generate-btn {
+  padding: 5px 9px;
+  border: 1px solid #d6d1f0;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #5b4bc4;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dryrun-run-btn:hover,
+.dryrun-generate-btn:hover {
+  border-color: #8b78e0;
+  background: #f3f1fc;
+}
+
+.dryrun-inputs-used {
+  margin: 0 0 8px;
+  color: var(--faint);
+}
+
+.dryrun-inputs-used code {
+  color: var(--ink, #1c1f26);
+}
+
+.dryrun-step-meta {
+  margin-bottom: 4px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.dryrun-step-note {
+  margin: 0 0 6px;
+  line-height: 1.55;
+}
+
+.dryrun-vars {
+  margin: 0 0 9px;
+  padding: 0;
+  list-style: none;
+}
+
+.dryrun-vars li {
+  margin-bottom: 3px;
+  line-height: 1.5;
+}
+
+.dryrun-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dryrun-prev,
+.dryrun-next,
+.dryrun-reset {
+  padding: 4px 8px;
+  border: 1px solid #d6d1f0;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #5b4bc4;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dryrun-prev:hover,
+.dryrun-next:hover,
+.dryrun-reset:hover {
+  border-color: #8b78e0;
+  background: #f3f1fc;
+}
+
+.dryrun-prev:disabled,
+.dryrun-next:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.dryrun-prev:disabled:hover,
+.dryrun-next:disabled:hover {
+  border-color: #d6d1f0;
+  background: #ffffff;
+}
+
 pre.diff {
   margin: 0;
   overflow-x: auto;
