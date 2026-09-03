@@ -12,12 +12,13 @@ class PrSplitGroup {
   });
 }
 
-/// The full proposed split for one PR -- an ordered list of groups meant
-/// to be reviewed in that order.
+/// The full proposed split for one PR: a whole-PR summary, plus an
+/// ordered list of groups meant to be reviewed in that order.
 class PrSplitResult {
+  final String overallSummary;
   final List<PrSplitGroup> groups;
 
-  const PrSplitResult({required this.groups});
+  const PrSplitResult({required this.overallSummary, required this.groups});
 }
 
 /// Parses `split-pr`'s JSON response. Kept free of any Supabase/browser
@@ -25,6 +26,8 @@ class PrSplitResult {
 /// real network call -- same pattern as `find_usage_contract.dart` and
 /// `dry_run_contract.dart`.
 PrSplitResult parseSplitPrResult(Map<String, dynamic> json) {
+  final overallSummary = json['overallSummary'];
+
   final rawGroups = json['groups'];
   final groups = rawGroups is List
       ? rawGroups
@@ -34,7 +37,10 @@ PrSplitResult parseSplitPrResult(Map<String, dynamic> json) {
             .toList()
       : <PrSplitGroup>[];
 
-  return PrSplitResult(groups: groups);
+  return PrSplitResult(
+    overallSummary: overallSummary is String ? overallSummary : '',
+    groups: groups,
+  );
 }
 
 PrSplitGroup? _parseGroupOrNull(Map<String, dynamic> json) {

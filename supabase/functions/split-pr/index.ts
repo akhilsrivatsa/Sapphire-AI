@@ -88,22 +88,29 @@ function buildPrompt(files: FileStat[]): string {
     `the surrounding function/class context each of its changed hunks falls in:\n\n${
       lines.join("\n")
     }\n\n` +
-    "Propose splitting these files into a small number of smaller, logically independent groups that could each " +
-    'be reviewed on their own -- e.g. "the new rate limiter", "tests for it", "an unrelated typo fix". Group ' +
-    "by what the change is actually doing, not just by folder. A file that's only tangentially related to " +
-    "everything else can be its own small group rather than force-fit elsewhere. Order the groups as a sensible " +
-    "review sequence -- foundational/shared changes before the things that build on them. Every input file must " +
-    "appear in exactly one group."
+    "First, write a short plain-English summary of what this whole pull request does, as if describing it to " +
+    "someone who hasn't looked at it yet. Then propose splitting the files into a small number of smaller, " +
+    'logically independent groups that could each be reviewed on their own -- e.g. "the new rate limiter", ' +
+    '"tests for it", "an unrelated typo fix". Group by what the change is actually doing, not just by folder. ' +
+    "A file that's only tangentially related to everything else can be its own small group rather than " +
+    "force-fit elsewhere. Order the groups as the sequence you'd recommend reviewing them in -- foundational/" +
+    "shared changes before the things that build on them. Every input file must appear in exactly one group."
   );
 }
 
 const SPLIT_SCHEMA: JsonSchema = {
   type: "object",
   properties: {
+    overallSummary: {
+      type: "string",
+      maxLength: 500,
+      description:
+        "plain-English summary of what the whole pull request does, before it's broken into groups",
+    },
     groups: {
       type: "array",
       description:
-        "at most 8 groups, ordered as a sensible review sequence; every input file path must appear in exactly one group's filePaths",
+        "at most 8 groups, ordered as the recommended review sequence; every input file path must appear in exactly one group's filePaths",
       items: {
         type: "object",
         properties: {
@@ -116,7 +123,7 @@ const SPLIT_SCHEMA: JsonSchema = {
             type: "string",
             maxLength: 400,
             description:
-              "plain-English summary of what this group of changes actually does",
+              "plain-English summary of what this specific group of changes does",
           },
           filePaths: {
             type: "array",

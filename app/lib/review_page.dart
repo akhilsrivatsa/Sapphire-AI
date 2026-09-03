@@ -1919,8 +1919,18 @@ class ReviewPage {
       return buffer.toString();
     }
 
+    if (result.overallSummary.isNotEmpty) {
+      buffer.writeln(
+        '<div class="split-overall-summary"><h3>What this PR does</h3>'
+        '<p>${_escapeHtml(result.overallSummary)}</p></div>',
+      );
+    }
+
     buffer.writeln(
       '<div class="split-actions"><button class="split-recompute-btn">Recompute</button></div>',
+    );
+    buffer.writeln(
+      '<h3 class="split-group-list-heading">Suggested review order</h3>',
     );
     buffer.writeln('<div class="split-group-list">');
     for (var i = 0; i < result.groups.length; i++) {
@@ -1933,7 +1943,7 @@ class ReviewPage {
           .length;
       buffer.writeln(
         '<article class="split-group">'
-        '<div class="split-group-heading"><span>Group ${i + 1} of ${result.groups.length}</span>'
+        '<div class="split-group-heading"><span>Review ${i + 1} of ${result.groups.length}</span>'
         '<h3>${_escapeHtml(group.title)}</h3></div>'
         '<p>${_escapeHtml(group.summary)}</p>'
         '<div class="split-group-meta">$resolvedInGroup/${sectionsInGroup.length} sections reviewed '

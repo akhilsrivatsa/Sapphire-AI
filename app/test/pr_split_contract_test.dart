@@ -3,8 +3,9 @@ import 'package:test/test.dart';
 
 void main() {
   group('parseSplitPrResult', () {
-    test('parses groups in order', () {
+    test('parses the overall summary and groups in order', () {
       final result = parseSplitPrResult({
+        'overallSummary': 'Adds rate limiting to the checkout API.',
         'groups': [
           {
             'title': 'Rate limiter',
@@ -19,10 +20,20 @@ void main() {
         ],
       });
 
+      expect(
+        result.overallSummary,
+        'Adds rate limiting to the checkout API.',
+      );
       expect(result.groups, hasLength(2));
       expect(result.groups[0].title, 'Rate limiter');
       expect(result.groups[0].filePaths, ['lib/rate_limiter.dart']);
       expect(result.groups[1].title, 'Tests');
+    });
+
+    test('treats a missing overallSummary as an empty string', () {
+      final result = parseSplitPrResult({'groups': []});
+
+      expect(result.overallSummary, '');
     });
 
     test('treats a missing groups list as empty rather than throwing', () {

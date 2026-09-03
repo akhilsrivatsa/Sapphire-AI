@@ -12,13 +12,16 @@ Future<PrSplitResult?> loadPrSplit(String pullRequestId) async {
       .limit(1);
   if (splitRows.isEmpty) return null;
   final splitId = splitRows.first['id'] as String;
+  final overallSummary = splitRows.first['overall_summary'] as String? ?? '';
 
   final groupRows = await supabase
       .from('pr_split_groups')
       .select()
       .eq('pr_split_id', splitId)
       .order('position');
-  if (groupRows.isEmpty) return const PrSplitResult(groups: []);
+  if (groupRows.isEmpty) {
+    return PrSplitResult(overallSummary: overallSummary, groups: const []);
+  }
 
   final groupIds = groupRows.map((row) => row['id'] as String).toList();
   final fileRows = await supabase
@@ -33,6 +36,7 @@ Future<PrSplitResult?> loadPrSplit(String pullRequestId) async {
   }
 
   return PrSplitResult(
+    overallSummary: overallSummary,
     groups: groupRows
         .map(
           (row) => PrSplitGroup(
@@ -59,7 +63,10 @@ Future<void> savePrSplit({
 
   final splitRow = await supabase
       .from('pr_splits')
-      .insert({'pull_request_id': pullRequestId})
+      .insert({
+        'pull_request_id': pullRequestId,
+        'overall_summary': result.overallSummary,
+      })
       .select()
       .single();
   final splitId = splitRow['id'] as String;

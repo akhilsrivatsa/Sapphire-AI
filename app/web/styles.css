@@ -9855,6 +9855,38 @@ pre.diff div {
   font-size: 11px;
 }
 
+.split-overall-summary {
+  margin: 0 0 18px;
+  padding: 14px 18px;
+  border: 1px solid #d6ddd8;
+  border-radius: 7px;
+  background: #f7faf8;
+}
+
+.split-overall-summary h3 {
+  margin: 0 0 6px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: #839087;
+}
+
+.split-overall-summary p {
+  margin: 0;
+  max-width: 760px;
+  color: #334039;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.split-group-list-heading {
+  margin: 0 0 10px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: #839087;
+}
+
 .discussion-summary {
   display: grid;
   min-height: 64px;

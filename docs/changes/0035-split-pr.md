@@ -2,7 +2,9 @@
 
 ## What changed
 
-A new "Split" tab in the review workspace, alongside Change map/Files/Discussion/Validation. Clicking "Split this PR" asks the model to propose grouping the PR's changed files into a small number of smaller, logically independent pieces — e.g. "the new rate limiter," "tests for it," "an unrelated typo fix" — each with a title and a one-paragraph summary. Clicking "Review this group" on any of them filters the existing Files view down to just that group's files, with a banner ("Reviewing split group: X — Show the whole PR") to get back to the full diff.
+A new "Split" tab in the review workspace, alongside Change map/Files/Discussion/Validation. Clicking "Split this PR" asks the model for two things: a short summary of what the *whole PR* does, and a proposal for grouping its changed files into a small number of smaller, logically independent pieces — e.g. "the new rate limiter," "tests for it," "an unrelated typo fix" — each with a title and a one-paragraph summary, ordered as the recommended review sequence. The tab reads top to bottom as "here's what this PR does" → "here's the pieces, review them in this order." Clicking "Review this group" on any of them filters the existing Files view down to just that group's files, with a banner ("Reviewing split group: X — Show the whole PR") to get back to the full diff.
+
+The whole-PR summary (`overallSummary`) was added same-day, after initial testing surfaced that the first version jumped straight to an unordered list of groups with no framing — it didn't say what the PR as a whole was doing, and didn't explicitly present the group order as a recommendation.
 
 **These groups are purely an internal SapphireAI concept.** Nothing is ever pushed back to GitHub as real pull requests — it's a different lens on the same PR, not a new artifact on GitHub. Marking a section reviewed from inside a filtered group updates the exact same `review_states` row the full-PR view would; there's no separate review-state model for a "sub-PR."
 
@@ -18,9 +20,9 @@ The fix: **never send full file content to the model for this.** Only file paths
 
 ## How it fits together
 
-**Database**: `supabase/migrations/20260903120000_pr_splits.sql` — three new tables (`pr_splits`, `pr_split_groups`, `pr_split_group_files`), normalized rather than one JSON column, following the same reasoning as `ai_context_activities`/`ai_context_evidence`. Same RLS trust boundary as `sections`/`ai_contexts` (any signed-in user can read/write — a shared PR-level fact, not private opinion), plus delete (unlike the append-only `ai_contexts` family), since recomputing a split needs to replace the old one.
+**Database**: `supabase/migrations/20260903120000_pr_splits.sql` — three new tables (`pr_splits`, `pr_split_groups`, `pr_split_group_files`), normalized rather than one JSON column, following the same reasoning as `ai_context_activities`/`ai_context_evidence`. Same RLS trust boundary as `sections`/`ai_contexts` (any signed-in user can read/write — a shared PR-level fact, not private opinion), plus delete (unlike the append-only `ai_contexts` family), since recomputing a split needs to replace the old one. A same-day follow-up, `20260903150000_pr_splits_overall_summary.sql`, adds `overall_summary text not null default ''` to `pr_splits` for the whole-PR summary above.
 
-**Backend**: `supabase/functions/split-pr/index.ts` — takes `{ files: [{ path, additions, deletions, hunkContexts? }] }`, returns `{ groups: [{ title, summary, filePaths }] }`, capped at 8 groups. Same `_shared/llm.ts` provider selection as every other function.
+**Backend**: `supabase/functions/split-pr/index.ts` — takes `{ files: [{ path, additions, deletions, hunkContexts? }] }`, returns `{ overallSummary, groups: [{ title, summary, filePaths }] }`, capped at 8 groups. Same `_shared/llm.ts` provider selection as every other function.
 
 **Frontend**:
 - `app/lib/diff.dart` — new `summarizeDiff()` computes `FileChangeStats` (additions, deletions, hunk contexts) from a file's diff text alone.
@@ -32,7 +34,7 @@ The fix: **never send full file content to the model for this.** Only file paths
 ## What was tested
 
 - `dart analyze`: clean.
-- `dart test`: all 106 tests pass, including new coverage — `diff_test.dart` (`summarizeDiff`: line counting, hunk-context extraction, null/empty input) and `pr_split_contract_test.dart` (parsing, missing fields, a malformed group dropped rather than throwing).
+- `dart test`: all 107 tests pass, including new coverage — `diff_test.dart` (`summarizeDiff`: line counting, hunk-context extraction, null/empty input) and `pr_split_contract_test.dart` (parsing the overall summary and groups, missing fields, a malformed group dropped rather than throwing).
 - `deno fmt` / `deno lint` / `deno check`: clean on `split-pr/index.ts`.
 - `dart compile js`: succeeds.
 
