@@ -1,0 +1,45 @@
+{
+  "name": "sapphireai-capture",
+  "displayName": "SapphireAI Capture",
+  "description": "Captures AI coding-session context (prompts, reasoning, edits) for SapphireAI's review page -- on demand, never automatic.",
+  "version": "0.1.0",
+  "publisher": "sapphireai",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "sapphireai.setCaptureToken",
+        "title": "SapphireAI: Set Capture Token"
+      },
+      {
+        "command": "sapphireai.captureThisSession",
+        "title": "SapphireAI: Capture This Session"
+      }
+    ],
+    "configuration": {
+      "title": "SapphireAI",
+      "properties": {
+        "sapphireai.baseRef": {
+          "type": "string",
+          "default": "",
+          "description": "Base commit/branch to diff against when capturing. Leave empty to auto-detect the real merge-base against origin/main or origin/master -- only set this if that auto-detection doesn't apply to your workflow."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "tsc -p ./ && node --test out/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.5"
+  }
+}
