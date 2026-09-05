@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:diffstate_capture/capture_context_client.dart';
 import 'package:diffstate_capture/manifest_builder.dart';
 import 'package:diffstate_capture/session_transcript.dart';
 import 'package:diffstate_capture/supabase_writer.dart';
@@ -24,12 +25,23 @@ const _supabaseUrl = 'https://vtndflbwyjhpxdmuxzlb.supabase.co';
 ///   --github-repo <name>   Repo name on GitHub, needed to write to Supabase
 ///   --pr <number>          PR number, needed to write to Supabase
 ///
-/// Writes to Supabase (`ai_contexts` and its child tables) when
-/// SUPABASE_SERVICE_ROLE_KEY is set in the environment and
-/// --github-owner/--github-repo/--pr are all given -- this is the real
-/// path, with real access control. Otherwise falls back to writing
-/// `.diffstate/agent-context.json` (or wherever --out points), which has
-/// no access control at all: only useful for quick local testing.
+/// Writes to Supabase (`ai_contexts` and its child tables) via one of
+/// two paths, tried in this order, when --github-owner/--github-repo/
+/// --pr are all given:
+///
+///   1. CAPTURE_TOKEN in the environment -- a personal token from
+///      `create-capture-token`, sent to the `capture-context` Edge
+///      Function. The real, per-user path: proves this capture is from
+///      one specific signed-in SapphireAI user, without ever touching a
+///      master credential.
+///   2. SUPABASE_SERVICE_ROLE_KEY in the environment -- writes directly
+///      with the service-role key, bypassing row-level security
+///      entirely. Kept only until every caller has switched to a
+///      personal token; do not hand this key to anyone else.
+///
+/// Otherwise falls back to writing `.diffstate/agent-context.json` (or
+/// wherever --out points), which has no access control at all: only
+/// useful for quick local testing.
 void main(List<String> arguments) async {
   final options = _parseArgs(arguments);
   final repoRoot = p.normalize(p.absolute(options['repo'] ?? Directory.current.path));
@@ -61,23 +73,40 @@ void main(List<String> arguments) async {
     return;
   }
 
+  final captureToken = Platform.environment['CAPTURE_TOKEN'];
   final serviceRoleKey = Platform.environment['SUPABASE_SERVICE_ROLE_KEY'];
   final githubOwner = options['github-owner'];
   final githubRepo = options['github-repo'];
   final prNumber = int.tryParse(options['pr'] ?? '');
+  final hasPrTarget = githubOwner != null && githubRepo != null && prNumber != null;
 
-  if (serviceRoleKey != null && githubOwner != null && githubRepo != null && prNumber != null) {
+  if (captureToken != null && hasPrTarget) {
+    final client = CaptureContextClient(supabaseUrl: _supabaseUrl, captureToken: captureToken);
+    final written = await client.capture(
+      owner: githubOwner,
+      repo: githubRepo,
+      number: prNumber,
+      sections: sections.cast<Map<String, dynamic>>(),
+    );
+    stdout.writeln(
+      'Wrote $written section(s) to Supabase for $githubOwner/$githubRepo#$prNumber '
+      '(via personal capture token).',
+    );
+  } else if (serviceRoleKey != null && hasPrTarget) {
     final writer = SupabaseWriter(supabaseUrl: _supabaseUrl, serviceRoleKey: serviceRoleKey);
     final pullRequestId = await writer.upsertPullRequest(owner: githubOwner, repo: githubRepo, number: prNumber);
     for (final section in sections.cast<Map<String, dynamic>>()) {
       await writer.writeSection(pullRequestId: pullRequestId, section: section);
     }
-    stdout.writeln('Wrote ${sections.length} section(s) to Supabase for $githubOwner/$githubRepo#$prNumber.');
+    stdout.writeln(
+      'Wrote ${sections.length} section(s) to Supabase for $githubOwner/$githubRepo#$prNumber '
+      '(via service-role key -- consider switching to CAPTURE_TOKEN instead).',
+    );
   } else {
     stdout.writeln(
-      'SUPABASE_SERVICE_ROLE_KEY and/or --github-owner/--github-repo/--pr not given -- '
-      'falling back to the git sidecar file. This has no access control: only use it for local testing, '
-      'never commit real captured content this way.',
+      'Neither CAPTURE_TOKEN nor SUPABASE_SERVICE_ROLE_KEY is set, and/or --github-owner/--github-repo/--pr '
+      'not given -- falling back to the git sidecar file. This has no access control: only use it for local '
+      'testing, never commit real captured content this way.',
     );
     final outPath = options['out'] ?? p.join(repoRoot, '.diffstate', 'agent-context.json');
     File(outPath)

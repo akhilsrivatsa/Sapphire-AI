@@ -1,6 +1,6 @@
 # diffstate_capture
 
-Reads a Claude Code session transcript and writes `.diffstate/agent-context.json` — the manifest format SapphireAI's review page already knows how to display (see `app/lib/agent_context_manifest.dart` in the main app, and `frontend.md`'s "Agent context contract").
+Reads a Claude Code session transcript and captures agent context for a real pull request — writing straight to Supabase (`ai_contexts` and its child tables), the same data `app/lib/agent_context_supabase.dart` reads for the review page's provenance badges and "Agent context" drawer.
 
 This is a standalone Dart package, separate from `app/` (which is web-only) — this tool needs `dart:io` to read local session files and run `git`, neither of which a browser can do.
 
@@ -10,20 +10,22 @@ From this directory:
 
 ```sh
 dart pub get
-dart run bin/diffstate_capture.dart --repo /path/to/your/repo --base master
-```
-
-By default it looks for the most recently modified Claude Code session transcript for that repo (`~/.claude/projects/<sanitized path>/*.jsonl`) and diffs the working tree against `master`. Both are overridable:
-
-```sh
 dart run bin/diffstate_capture.dart \
-  --repo /path/to/repo \
-  --base origin/main \
-  --session ~/.claude/projects/-path-to-repo/some-session.jsonl \
-  --out /path/to/repo/.diffstate/agent-context.json
+  --repo /path/to/your/repo \
+  --base master \
+  --github-owner your-org \
+  --github-repo your-repo \
+  --pr 123
 ```
 
-Run it, then commit the resulting `.diffstate/agent-context.json` alongside your code changes — that's the whole integration. The SapphireAI review page picks it up automatically once it's part of a PR.
+By default it looks for the most recently modified Claude Code session transcript for that repo (`~/.claude/projects/<sanitized path>/*.jsonl`) and diffs the working tree against `--base`. **`--base` must be the actual commit/branch this PR forked from at the time it forked** — not just "master" if master has since moved on, or the capture will pick up unrelated files that happen to differ from master's *current* tip. Both `--session` and `--base` are overridable, same as `--repo`.
+
+Real access control needs one of these two environment variables set (tried in this order):
+
+1. **`CAPTURE_TOKEN`** — a personal token from the `create-capture-token` Edge Function, sent to `capture-context`. The real, per-user path: proves this capture is from one specific signed-in SapphireAI user. Generate one by calling `create-capture-token` while signed in (there's no profile-page UI for this yet).
+2. **`SUPABASE_SERVICE_ROLE_KEY`** — writes directly, bypassing row-level security entirely. A master credential — never share it or commit it anywhere. Kept only until every caller has switched to a personal token.
+
+Without either (or without all three of `--github-owner`/`--github-repo`/`--pr`), it falls back to writing `.diffstate/agent-context.json`, which has **no access control at all** — only for quick local testing, never commit real captured content this way.
 
 ## What it actually captures, and how
 
