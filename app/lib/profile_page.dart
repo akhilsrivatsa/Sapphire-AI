@@ -6,6 +6,7 @@ import 'package:web/web.dart' as web;
 import 'auth.dart';
 import 'app_router.dart';
 import 'brand.dart';
+import 'capture_tokens.dart';
 import 'navigation_routes.dart';
 import 'supabase_client.dart';
 import 'user_profile.dart';
@@ -16,6 +17,16 @@ class ProfilePage {
   UserProfile? _profile;
   String? _notice;
   String? _error;
+
+  /// This user's own capture tokens (personal credentials for the AI-
+  /// context capture pipeline -- see `capture_tokens.dart`), fetched
+  /// best-effort alongside the profile itself. [_newlyCreatedToken] is
+  /// the raw value of whichever token was just generated this page
+  /// view -- shown exactly once, never persisted or re-fetchable.
+  List<CaptureTokenSummary>? _captureTokens;
+  String? _newlyCreatedToken;
+  bool _generatingCaptureToken = false;
+  String? _captureTokenError;
 
   ProfilePage({required this.outputElement});
 
@@ -37,10 +48,20 @@ class ProfilePage {
       web.console.error('SapphireAI profile load failed: $error'.toJS);
       if (_profile == null) {
         _renderFailure();
+        return;
       } else {
         _error = 'Profile refresh is temporarily unavailable.';
         _render();
       }
+    }
+
+    try {
+      _captureTokens = await listCaptureTokens();
+      _render();
+    } catch (error) {
+      web.console.error('Failed to load capture tokens: $error'.toJS);
+      // Best-effort -- a reviewer's profile is still fully usable without
+      // this section loading.
     }
   }
 
@@ -124,6 +145,7 @@ class ProfilePage {
         <aside class="profile-aside" aria-label="Account details">
           <section class="profile-side-section profile-plan-section"><span class="profile-side-kicker">CURRENT PLAN</span><div class="profile-plan-row"><strong>${_escapeHtml(planLabel)}</strong><i></i></div><p>${_escapeHtml(planDetail)}</p><small>Member since ${_escapeHtml(_monthYear(profile.createdAt))}</small></section>
           <section class="profile-side-section"><span class="profile-side-kicker">CONNECTED ACCOUNT</span><div class="profile-connection"><span class="github-connection-mark">GH</span><div><strong>GitHub</strong><small>@${_escapeHtml(githubLogin.replaceFirst('@', ''))}</small></div><i title="Connected"></i></div><a href="${_escapeHtml(githubProfile)}" target="_blank" rel="noopener">Open GitHub profile <span>&nearr;</span></a><a href="https://github.com/settings/installations" target="_blank" rel="noopener">Manage repository access <span>&nearr;</span></a></section>
+          ${_renderCaptureTokensSection()}
           <section class="profile-side-section"><span class="profile-side-kicker">ACCOUNT SECURITY</span><dl><div><dt>Email</dt><dd>${_escapeHtml(user.email ?? 'Provided by GitHub')}</dd></div><div><dt>Sign-in</dt><dd>GitHub OAuth</dd></div><div><dt>Data boundary</dt><dd>Owner-scoped profile</dd></div></dl><button id="profile-sign-out" class="profile-sign-out" type="button">Sign out of SapphireAI</button></section>
         </aside>
       </div>
@@ -133,6 +155,73 @@ class ProfilePage {
 '''
             .toJS;
     _attachListeners();
+  }
+
+  /// Renders the "Capture tokens" aside section: existing tokens (label,
+  /// created/last-used/revoked status, a Revoke button for any still
+  /// active), a "Generate a new token" button, and -- immediately after
+  /// generating one -- the raw value, shown exactly once with a clear
+  /// warning it won't be shown again. This is what actually replaces the
+  /// browser-console workaround for calling `create-capture-token`
+  /// directly: a real button, for real use.
+  String _renderCaptureTokensSection() {
+    final buffer = StringBuffer(
+      '<section class="profile-side-section profile-capture-tokens">'
+      '<span class="profile-side-kicker">AI CONTEXT CAPTURE</span>'
+      '<p class="profile-capture-tokens-intro">Personal tokens let the capture CLI (and, eventually, an IDE '
+      'extension) upload your own coding-session context as you, without ever needing a shared master key.</p>',
+    );
+
+    final newToken = _newlyCreatedToken;
+    if (newToken != null) {
+      buffer.writeln(
+        '<div class="profile-capture-token-reveal">'
+        '<strong>Copy this now -- it won\'t be shown again:</strong>'
+        '<code>${_escapeHtml(newToken)}</code>'
+        '</div>',
+      );
+    }
+
+    final error = _captureTokenError;
+    if (error != null) {
+      buffer.writeln(
+        '<p class="profile-form-status profile-form-error" role="alert">${_escapeHtml(error)}</p>',
+      );
+    }
+
+    final tokens = _captureTokens;
+    if (tokens != null && tokens.isNotEmpty) {
+      buffer.writeln('<ul class="profile-capture-token-list">');
+      for (final token in tokens) {
+        final label = token.label?.trim().isNotEmpty == true
+            ? token.label!
+            : 'Unlabeled token';
+        final statusText = token.isRevoked
+            ? 'Revoked ${_monthYear(token.revokedAt!)}'
+            : token.lastUsedAt != null
+            ? 'Last used ${_monthYear(token.lastUsedAt!)}'
+            : 'Never used yet';
+        buffer.writeln(
+          '<li class="${token.isRevoked ? 'profile-capture-token-revoked' : ''}">'
+          '<div><strong>${_escapeHtml(label)}</strong><small>Created ${_escapeHtml(_monthYear(token.createdAt))} '
+          '&middot; ${_escapeHtml(statusText)}</small></div>'
+          '${token.isRevoked ? '' : '<button class="profile-capture-token-revoke" data-token-id="${token.id}" type="button">Revoke</button>'}'
+          '</li>',
+        );
+      }
+      buffer.writeln('</ul>');
+    } else if (tokens != null) {
+      buffer.writeln(
+        '<p class="profile-capture-tokens-empty">No tokens yet.</p>',
+      );
+    }
+
+    buffer.writeln(
+      '<button id="profile-generate-capture-token" class="profile-generate-capture-token" type="button"${_generatingCaptureToken ? ' disabled' : ''}>'
+      '${_generatingCaptureToken ? 'Generating…' : 'Generate a new token'}</button>',
+    );
+    buffer.writeln('</section>');
+    return buffer.toString();
   }
 
   void _attachListeners() {
@@ -151,6 +240,63 @@ class ProfilePage {
             'click',
             ((web.Event _) => unawaited(_signOut())).toJS,
           );
+    }
+
+    outputElement
+        .querySelector('#profile-generate-capture-token')
+        ?.addEventListener(
+          'click',
+          ((web.Event _) => unawaited(_generateCaptureToken())).toJS,
+        );
+
+    final revokeButtons = outputElement.querySelectorAll(
+      'button.profile-capture-token-revoke',
+    );
+    for (var i = 0; i < revokeButtons.length; i++) {
+      final button = revokeButtons.item(i) as web.HTMLButtonElement;
+      final tokenId = button.getAttribute('data-token-id')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) => unawaited(_revokeCaptureToken(tokenId))).toJS,
+      );
+    }
+  }
+
+  /// Generates a new personal capture token and shows its raw value once
+  /// (see [_renderCaptureTokensSection]). Clears any previously-shown raw
+  /// value first -- only the most recently generated token is ever on
+  /// screen at once.
+  Future<void> _generateCaptureToken() async {
+    _generatingCaptureToken = true;
+    _captureTokenError = null;
+    _newlyCreatedToken = null;
+    _render();
+    try {
+      final token = await createCaptureToken();
+      _newlyCreatedToken = token;
+      _captureTokens = await listCaptureTokens();
+    } on CaptureTokenUnavailable catch (e) {
+      _captureTokenError = e.message;
+    } catch (_) {
+      _captureTokenError = 'Could not generate a token right now.';
+    } finally {
+      _generatingCaptureToken = false;
+      _render();
+    }
+  }
+
+  Future<void> _revokeCaptureToken(String tokenId) async {
+    _captureTokenError = null;
+    try {
+      await revokeCaptureToken(tokenId);
+      _captureTokens = await listCaptureTokens();
+      _render();
+    } on CaptureTokenUnavailable catch (e) {
+      _captureTokenError = e.message;
+      _render();
+    } catch (_) {
+      _captureTokenError = 'Could not revoke that token right now.';
+      _render();
     }
   }
 

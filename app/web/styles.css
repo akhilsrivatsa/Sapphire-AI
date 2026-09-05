@@ -571,6 +571,117 @@
   background: #fcebec;
 }
 
+.profile-capture-tokens-intro {
+  color: #6e7971;
+  font-size: 8.5px;
+  line-height: 1.5;
+}
+
+.profile-capture-token-reveal {
+  margin: 12px 0;
+  padding: 10px;
+  border: 1px solid #cfd7d1;
+  border-radius: 5px;
+  background: #f7faf8;
+  font-size: 8.5px;
+}
+
+.profile-capture-token-reveal strong {
+  display: block;
+  margin-bottom: 6px;
+  color: #a8650f;
+}
+
+.profile-capture-token-reveal code {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #131815;
+  color: #d7f5e6;
+  font: 500 8.5px 'JetBrains Mono', monospace;
+  user-select: all;
+}
+
+.profile-capture-token-list {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.profile-capture-token-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid #e2e8e4;
+}
+
+.profile-capture-token-list li:last-child {
+  border-bottom: none;
+}
+
+.profile-capture-token-list strong {
+  display: block;
+  font-size: 9px;
+}
+
+.profile-capture-token-list small {
+  display: block;
+  margin-top: 2px;
+  color: #8a948d;
+  font-size: 7.5px;
+}
+
+.profile-capture-token-revoked {
+  opacity: 0.6;
+}
+
+.profile-capture-token-revoke {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border: 1px solid #dfb9bc;
+  border-radius: 4px;
+  background: #fffafa;
+  color: #a82f36;
+  font: 650 7.5px 'Inter', sans-serif;
+  cursor: pointer;
+}
+
+.profile-capture-token-revoke:hover {
+  border-color: #c13b42;
+  background: #fcebec;
+}
+
+.profile-capture-tokens-empty {
+  margin: 12px 0;
+  color: #8a948d;
+  font-size: 8.5px;
+}
+
+.profile-generate-capture-token {
+  width: 100%;
+  min-height: 32px;
+  border: 1px solid #cfd7d1;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #16221b;
+  font: 650 8.5px 'Inter', sans-serif;
+  cursor: pointer;
+}
+
+.profile-generate-capture-token:hover {
+  border-color: #93cce9;
+  background: #f2faff;
+  color: #116ea7;
+}
+
+.profile-generate-capture-token:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 @media (max-width: 920px) {
   .profile-workspace {
     padding: 34px 20px 64px;
