@@ -140,6 +140,67 @@ List<NumberedDiffLine> numberedRealDiffLines(String diffText, int startLine) {
   return result;
 }
 
+/// Matches a diff chunk header including its optional trailing context,
+/// e.g. the "class Foo {" part of "@@ -14,7 +14,8 @@ class Foo {" -- most
+/// unified-diff generators, GitHub included, add whatever significant
+/// line precedes the hunk there when they can find one.
+final _chunkHeaderWithContext = RegExp(
+  r'^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@(.*)$',
+);
+
+/// Cheap, size-bounded stats about one file's change -- how many lines
+/// were added/removed, and each hunk's trailing context line if the diff
+/// included one. Deliberately doesn't need the file's full content, only
+/// its diff text (already loaded for every changed file), so computing
+/// this for every file in a PR costs nothing extra. Built for "split this
+/// PR" (`split-pr`), which needs some real signal about what changed
+/// without ever sending full file content -- sending whole files is
+/// exactly what caused the token-budget failures documented in
+/// `BACKEND.md` for the earlier, retired `classify-pr`.
+class FileChangeStats {
+  final int additions;
+  final int deletions;
+  final List<String> hunkContexts;
+
+  const FileChangeStats({
+    required this.additions,
+    required this.deletions,
+    required this.hunkContexts,
+  });
+}
+
+/// Summarizes [diffText] into [FileChangeStats]. `null`/empty input
+/// (e.g. a binary file with no diff text) summarizes to all zeros.
+FileChangeStats summarizeDiff(String? diffText) {
+  if (diffText == null || diffText.isEmpty) {
+    return const FileChangeStats(
+      additions: 0,
+      deletions: 0,
+      hunkContexts: [],
+    );
+  }
+
+  var additions = 0;
+  var deletions = 0;
+  final hunkContexts = <String>[];
+  for (final line in diffText.split('\n')) {
+    final headerMatch = _chunkHeaderWithContext.firstMatch(line);
+    if (headerMatch != null) {
+      final context = headerMatch.group(1)?.trim() ?? '';
+      if (context.isNotEmpty) hunkContexts.add(context);
+      continue;
+    }
+    if (line.startsWith('+')) additions++;
+    if (line.startsWith('-')) deletions++;
+  }
+
+  return FileChangeStats(
+    additions: additions,
+    deletions: deletions,
+    hunkContexts: hunkContexts,
+  );
+}
+
 /// Computes a stable id for a chunk, so the same chunk of code has the same
 /// id every time the page is reloaded — but a *different* id if that chunk
 /// is edited later, so an edited chunk is treated as new and unreviewed

@@ -21,17 +21,21 @@ The database schema is managed by the files in `supabase/migrations/`:
   to GitHub display metadata, it stores `plan`, the 14-day trial window, and a
   selected repository owner/name pair. The selected repository is only a UI
   preference; repository authorization is always recomputed through GitHub.
+- **`pr_splits`** / **`pr_split_groups`** / **`pr_split_group_files`** — added 2026-09-03, caches the result of "split this PR" (see the `split-pr` Edge Function below). `pr_splits` is one row per PR (`pull_request_id`, unique, plus `overall_summary` — a whole-PR summary, added in a same-day follow-up migration after the first version shipped without one), `pr_split_groups` is one row per proposed group (`pr_split_id` FK, `position`, `title`, `summary`), `pr_split_group_files` is one row per file in a group (`pr_split_group_id` FK, `file_path`). Normalized into child tables rather than one JSON column, same reasoning as `ai_context_activities`/`ai_context_evidence`. Recomputing a split deletes the old `pr_splits` row (cascading to its children) and inserts fresh ones, rather than upserting, since a recompute can produce a different number of groups.
 
 **Row-level security**: `profiles` is owner-only for select, insert, and update.
-`pull_requests`, `sections`, and `ai_contexts`/`ai_context_activities`/
-`ai_context_evidence` are readable/writable (insert + update, not delete) by
-anyone signed in — they describe PR/diff/agent-context structure, not anyone's
-private opinion. `review_states` is where privacy actually matters: a reviewer
-can only ever read or write their *own* rows (`auth.uid() = reviewer_id`) —
-deliberate (multi-reviewer visibility was decided against for now). Agent
-context follows the `sections` pattern, not `review_states`', because it
-describes how the PR was built — a shared, PR-level fact every reviewer should
-see the same version of — not a personal opinion.
+`pull_requests`, `sections`, `ai_contexts`/`ai_context_activities`/
+`ai_context_evidence`, and `pr_splits`/`pr_split_groups`/`pr_split_group_files`
+are readable/writable by anyone signed in — they describe PR/diff/agent-context/
+split structure, not anyone's private opinion. (The `pr_splits` family also
+allows delete, unlike the append-only `ai_contexts` family, since recomputing a
+split needs to replace the old one.) `review_states` is where privacy actually
+matters: a reviewer can only ever read or write their *own* rows
+(`auth.uid() = reviewer_id`) — deliberate (multi-reviewer visibility was
+decided against for now). Agent context and PR splits both follow the
+`sections` pattern, not `review_states`', because they describe the PR itself —
+a shared, PR-level fact every reviewer should see the same version of — not a
+personal opinion.
 
 No table stores diff or file content — only metadata (hashes, line numbers, status). Actual code is always fetched live from GitHub, never persisted.
 
@@ -211,6 +215,19 @@ Simulates one selected block running against sample input values, on demand — 
 - Unlike `explain-block`/`find-usage`, clicking "Dry run" in the toolbar doesn't fetch anything by itself — it only opens the panel's sample-input form. The actual request only fires once the reviewer clicks "Run" (with whatever they typed) or "Generate sample data" (forces invented inputs). This is the one on-demand action that genuinely needs reviewer input before there's anything useful to ask the model.
 - Uses the same `windowedNumberedContent()`/`maxPromptChars()` budget-aware prompt construction as `explain-block`.
 
+### `split-pr` (2026-09-03, deployed)
+Proposes splitting a PR's changed files into smaller, independently reviewable logical groups — Phase D from the roadmap below ("auto-split a big PR into an ordered story"), built ahead of Phases B/C at the user's direction. These groups are purely an internal SapphireAI concept: **nothing here is ever pushed back to GitHub as real pull requests.**
+
+Unlike every other on-demand action above, this genuinely needs to see the *whole* PR's shape to propose a sensible grouping — it can't be scoped down to one selection. That makes it structurally closer to the eager, whole-PR `classify-pr` approach that kept failing in practice (see "Removed" below: token-budget overflows, a lockfile blowing the budget on its own, a schema-complexity ceiling). The fix: **never send full file content.** Only file paths plus cheap change-size stats (added/removed line counts) and hunk-header trailing context (e.g. the `class Foo {` part of `@@ -10,5 +10,7 @@ class Foo {`) — computed client-side from diffs already loaded, via `summarizeDiff()` in `app/lib/diff.dart`. This keeps the prompt's size a function of how many files changed, not how large those files are, which is what actually caused every prior overflow.
+
+- **Request**: `POST { files: [{ path: string, additions: number, deletions: number, hunkContexts?: string[], aiHint?: string }], overallGoalHints?: string[] }`. Capped at 200 files server-side as a defensive re-check (the frontend doesn't currently truncate before sending, since even a large file count stays small at this per-file size). `aiHint`/`overallGoalHints` are optional, real captured AI agent context (Phase 11) — a file's captured outcome summary and the PR's distinct captured prompts, built client-side by `_aiHintByFilePath()`/`_overallGoalHints()` in `review_page.dart` from `_agentContextBySectionId` (already loaded, no new fetch). Empty for the common case of a PR with no captured agent context.
+- **Success (200)**: `{ overallSummary: string, groups: [{ title: string, summary: string, filePaths: string[] }] }` — `overallSummary` is a whole-PR summary written before the split happens, grounded in the agent-context hints above when provided, so the Split tab reads as "here's what this PR does" followed by "here's the pieces, in the order to review them," not just an unordered list of pieces with no framing. At most 8 groups, ordered as the recommended review sequence (foundational changes first). The model picks one of two shapes itself: non-overlapping clusters for a PR bundling unrelated concerns, or overlapping depth passes (its own layer names — shape, then core logic, then integration/callers) for a PR building one feature end-to-end, where a file can legitimately land in more than one group. Every input file is asked to appear in at least one group; `fillMissingFiles()` deterministically re-checks this and appends a fallback "Other changes" group for anything missed — found live, the model doesn't reliably comply on its own (a real test dropped 4 of 7 input files).
+- **Not configured (501)** / **other failures**: same shape as `explain-block` above.
+- Dart caller: `SplitPrClient` (`app/lib/pr_split_client.dart`). Response parsing lives in `app/lib/pr_split_contract.dart`, unit tested (`app/test/pr_split_contract_test.dart`); `summarizeDiff()` is unit tested in `app/test/diff_test.dart`.
+- **Cached, not on-demand-only**: a reviewer explicitly clicks "Split this PR" (never automatic), and the result — including `overall_summary`, a column on `pr_splits` — is saved to `pr_splits`/`pr_split_groups`/`pr_split_group_files` (`app/lib/pr_split_persistence.dart`) so reopening the same PR — by the same or a different reviewer — shows the same split instead of paying for a fresh LLM call every time. "Recompute" explicitly replaces it.
+- Frontend surface: a new "Split" tab in the review workspace (`ReviewWorkspaceTab.split`, alongside Change map/Files/Discussion/Validation) — **but not shown by default**, unlike those. It only appears in the tab bar after a reviewer clicks a small "Split this PR into smaller pieces" entry button in the Files toolbar (`_splitViewRequested`, `_activateSplitView()` in `review_page.dart` — a same-day fix; the first version showed the tab for every PR regardless of intent). Each group has a "Review this group" button that filters the Files tab down to just that group's files (`_activeSplitGroupFilePaths`) — this reuses the *same* underlying sections/review-state machinery as the full-PR view, just filtered; marking a section reviewed from inside a split group updates the same `review_states` row the full-PR view would.
+- Not available in preview mode (`_pullRequestId == null`) — same reasoning as agent context: preview mode has no `pull_request_id` to key a cache off.
+
 ## Review intelligence contracts needed by the frontend
 
 The frontend now exposes compact, clearly marked integration points for the
@@ -326,8 +343,9 @@ Still open:
 
 ### Phase D — auto-split a big PR into an ordered story
 
-- Group related diff hunks/files internally (using the same call-graph data from Phase A to cluster what's actually connected) and present them to the reviewer one related group at a time, head to tail, instead of one big flat diff.
-- Most exploratory of the four phases — the clustering logic itself can stay deterministic graph-work even though the graph's input data now comes from Gemini instead of tree-sitter; Gemini only needed for naming/summarizing each group. Correctly sequenced last.
+- ✅ **Built 2026-09-03** (out of sequence, at the user's direction, ahead of Phases B/C) as "Split this PR": a new Split tab proposes grouping the PR's files into smaller logical pieces, each independently reviewable through the existing Files view filtered down to that group. See `split-pr` above and `docs/changes/0035-split-pr.md`.
+- What actually shipped differs from the original plan below in one way: grouping isn't deterministic graph-work built on Phase A's (since-retired) call-graph data. It's a single LLM call over lightweight per-file stats (change size + hunk-header context, never full file content) — chosen specifically to avoid depending on classify-pr's call-graph output, which no longer exists. Still correctly avoids the token-budget failure mode that retired `classify-pr`, just via a different mechanism (bounding the prompt by file *count*, not file *size*, rather than by working from pre-computed structural data).
+- Not done: presenting groups "one at a time, head to tail" as a guided sequence — today a reviewer picks any group via "Review this group"; there's no forced or suggested linear walkthrough, no progress tracking across groups, and no per-group "mark this group done, move to the next."
 
 ## Not done yet
 
