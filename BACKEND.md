@@ -241,4 +241,4 @@ Still open:
 
 ## Not done yet
 
-- **Multi-tenant capture — mostly done.** Backend, CLI, profile-page UI, and a VS Code extension all exist (Phase 11, above). The extension is **not packaged or published** — no `.vsix`/Marketplace listing, and it hasn't been driven inside a real VS Code window (its ported logic has real unit test coverage; the VS Code integration itself has not been run interactively). JetBrains support and real distribution are the remaining pieces.
+- **Multi-tenant capture — done and live-verified.** Backend, CLI, profile-page UI, and a VS Code extension all exist (Phase 11, above). Real end-to-end test (2026-09-06): a real profile-page token, used by the extension via F5 against real PR #50, correctly captured all 7 files — verified in Supabase. The extension is still **not packaged or published** (no `.vsix`/Marketplace listing — this session only ran it via the Extension Development Host). JetBrains support and real distribution are the remaining pieces.
