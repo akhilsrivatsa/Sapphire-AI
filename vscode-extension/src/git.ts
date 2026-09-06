@@ -74,6 +74,29 @@ export function githubOwnerAndRepo(
 }
 
 /**
+ * The current commit's SHA, but only if it's fully pushed -- i.e. HEAD
+ * is identical to its upstream remote-tracking branch. Null if there's
+ * no upstream configured, or HEAD is ahead/behind it (a push is still
+ * needed). Used by auto-capture to know "is there a real pushed commit
+ * to capture right now", not just "did something change locally".
+ */
+export function currentHeadIfFullyPushed(repoRoot: string): string | null {
+  try {
+    const head = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    }).trim();
+    const upstream = execFileSync("git", ["rev-parse", "@{u}"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    }).trim();
+    return head === upstream ? head : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The PR number for the current branch, via the GitHub CLI (`gh`) if
  * it's installed and this branch has an open PR -- null if either isn't
  * true, in which case the caller should ask the person directly rather

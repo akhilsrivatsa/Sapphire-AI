@@ -1,14 +1,14 @@
 {
   "name": "sapphireai-capture",
   "displayName": "SapphireAI Capture",
-  "description": "Captures AI coding-session context (prompts, reasoning, edits) for SapphireAI's review page -- on demand, never automatic.",
-  "version": "0.1.0",
+  "description": "Captures AI coding-session context (prompts, reasoning, edits) for SapphireAI's review page. Manual by default; opt in once to capture automatically on every push to a PR branch.",
+  "version": "0.2.0",
   "publisher": "sapphireai",
   "engines": {
     "vscode": "^1.85.0"
   },
   "categories": ["Other"],
-  "activationEvents": [],
+  "activationEvents": ["onStartupFinished"],
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
@@ -19,6 +19,10 @@
       {
         "command": "sapphireai.captureThisSession",
         "title": "SapphireAI: Capture This Session"
+      },
+      {
+        "command": "sapphireai.toggleAutoCapture",
+        "title": "SapphireAI: Toggle Auto-Capture on Push"
       }
     ],
     "configuration": {
@@ -28,6 +32,11 @@
           "type": "string",
           "default": "",
           "description": "Base commit/branch to diff against when capturing. Leave empty to auto-detect the real merge-base against origin/main or origin/master -- only set this if that auto-detection doesn't apply to your workflow."
+        },
+        "sapphireai.autoCaptureOnPush": {
+          "type": "boolean",
+          "default": false,
+          "description": "Off by default -- nothing is captured or uploaded until you turn this on (via this setting or \"SapphireAI: Toggle Auto-Capture on Push\"). Once on, every fully-pushed commit on a branch with an open PR is captured automatically, no further action needed."
         }
       }
     }
