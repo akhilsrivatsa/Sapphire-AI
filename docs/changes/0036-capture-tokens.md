@@ -43,4 +43,4 @@ Every step verified directly against the deployed functions and real data, not a
 ## What's not done / known gaps
 
 - **The actual VS Code extension doesn't exist.** This session only built the backend and the pieces that call it directly (CLI, profile page). The extension itself — watching local session files, diffing against a base branch, deciding which PR to attach captured context to, packaging/distribution — is a separate, much larger project, explicitly scoped as the next piece but not started.
-- **No real end-to-end test of the full new path** — generating a token from the real profile-page button, then using it with the CLI against a real PR, then seeing it show up in the review page — has been reasoned through and compiled, not driven end to end in an actual browser this session.
+- ~~No real end-to-end test of the full new path~~ **Done 2026-09-06**: a real token generated from the real profile-page button, used by the real VS Code extension (not the CLI) against real PR #50, landed correctly in `ai_contexts` — verified directly against Supabase afterward. See `docs/changes/0037-vscode-capture-extension.md`.
