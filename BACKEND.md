@@ -224,10 +224,10 @@ Still open:
 - ✅ **A "live debugger," simulated interpretation** (`docs/changes/0034`) — "Dry run": step through a model-narrated simulation with sample/generated inputs, explicitly labeled as not real execution. The *real* code-execution interpretation (real breakpoints, a sandboxed runtime, a real security boundary for untrusted PR code) remains unstarted and much larger in scope.
 - **Not rebuilt on the on-demand model**: structural classification (code-kind filter/badges) and the relationship diagram. "May relate to" is effectively superseded by "Show usage" for the identifier case; a broader "related code" notion isn't rebuilt. Would need to be scoped to a selection, not a PR-wide eager call, if it comes back.
 
-### Phase B — comments and private notes
+### Phase B — comments and private notes — ✅ done
 
-- Reviewer comments synced back to the real GitHub PR — needs a new Edge Function (the GitHub App's `Pull requests: Read & write` already covers it).
-- Private per-reviewer notes on a block — **needs a decision**: fully ephemeral (no backend) or persisted-but-private (new table, RLS matching `review_states`). Not yet decided.
+- ✅ **Reviewer comments synced back to the real GitHub PR (2026-09-06)** — `github-pr-comments`, `docs/changes/0039`. See "Pull request conversations" above.
+- ✅ **Private per-reviewer notes on a block (2026-09-06)** — decided persisted-but-private (the user's own "save... from the last time" framing settled it): `reviewer_notes` table, RLS matching `review_states` exactly (`docs/changes/0040`).
 
 ### Phase C — nits shouldn't block a merge
 
