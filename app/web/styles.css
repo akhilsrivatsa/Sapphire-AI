@@ -3138,6 +3138,92 @@ summary:focus-visible {
   background: #f3f1fc;
 }
 
+/* A private note, visible only to the signed-in reviewer -- deliberately
+   a different (neutral amber) accent from Explain's purple and Agent
+   context's green, so "this is just for you" reads differently at a
+   glance from anything AI-related or shared. */
+.note-btn {
+  display: inline-flex;
+  position: relative;
+  min-height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border: 1px solid #e6d9b8;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #8a6d1f;
+  font-family: 'Inter', sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.note-btn:hover,
+.note-btn-active {
+  border-color: #c9a344;
+  background: #fbf4e0;
+}
+
+/* A small dot on the button itself when a note already exists here, so
+   a reviewer can spot which blocks they've annotated without opening
+   each one. */
+.note-btn-has-note::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c9a344;
+}
+
+.note-editor {
+  margin: 9px 12px 0;
+  padding: 8px 10px;
+  border: 1px solid #e6d9b8;
+  border-radius: 6px;
+  background: #fdf9ee;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.note-editor-input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #e6d9b8;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.note-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.note-editor-save {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 3px;
+  background: #8a6d1f;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.note-editor-save:hover {
+  background: #705a19;
+}
+
+.note-editor-save:disabled {
+  background: #d8c48f;
+  cursor: default;
+}
+
 .explain-panel {
   margin: 9px 12px 0;
   padding: 10px 12px;
