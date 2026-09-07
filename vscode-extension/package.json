@@ -4,6 +4,11 @@
   "description": "Captures AI coding-session context (prompts, reasoning, edits) for SapphireAI's review page. Manual by default; opt in once to capture automatically on every push to a PR branch.",
   "version": "0.2.0",
   "publisher": "sapphireai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/akhilsrivatsa/Sapphire-AI.git",
+    "directory": "vscode-extension"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
