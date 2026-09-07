@@ -92,3 +92,49 @@ Future<void> saveSectionStatus({
     'updated_at': DateTime.now().toIso8601String(),
   }, onConflict: 'section_id,reviewer_id');
 }
+
+/// Loads whatever private notes the signed-in reviewer has already
+/// written for the given section ids -- never anyone else's, enforced by
+/// `reviewer_notes`' row-level security, not just this query. A section
+/// with no note just doesn't appear in the returned map.
+Future<Map<String, String>> loadReviewerNotes({
+  required List<String> sectionIds,
+}) async {
+  if (sectionIds.isEmpty) return {};
+
+  final reviewerId = supabase.auth.currentUser!.id;
+  final rows = await supabase
+      .from('reviewer_notes')
+      .select('section_id, body')
+      .eq('reviewer_id', reviewerId)
+      .inFilter('section_id', sectionIds);
+
+  return {
+    for (final row in rows) row['section_id'] as String: row['body'] as String,
+  };
+}
+
+/// Saves the signed-in reviewer's private note for one section. An empty
+/// (or whitespace-only) [body] deletes the note entirely rather than
+/// leaving a blank row behind.
+Future<void> saveReviewerNote({
+  required String sectionId,
+  required String body,
+}) async {
+  final reviewerId = supabase.auth.currentUser!.id;
+  final trimmed = body.trim();
+  if (trimmed.isEmpty) {
+    await supabase
+        .from('reviewer_notes')
+        .delete()
+        .eq('section_id', sectionId)
+        .eq('reviewer_id', reviewerId);
+    return;
+  }
+  await supabase.from('reviewer_notes').upsert({
+    'section_id': sectionId,
+    'reviewer_id': reviewerId,
+    'body': trimmed,
+    'updated_at': DateTime.now().toIso8601String(),
+  }, onConflict: 'section_id,reviewer_id');
+}
