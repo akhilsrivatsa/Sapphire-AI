@@ -26,7 +26,11 @@ npm run compile   # or npm run watch
 npm test          # compiles, then runs the TypeScript-port unit tests
 ```
 
-To try it in a real VS Code window: open this folder in VS Code and press F5 (or Run → Start Debugging) to launch an Extension Development Host with it loaded. **This has not been packaged or published to the Marketplace** — there's no `.vsix` to install yet, and no publisher account set up. Trying it means running it from source via F5, not installing it like a normal extension.
+To try it from source: open this folder in VS Code and press F5 (or Run → Start Debugging) to launch an Extension Development Host with it loaded.
+
+To install it for real, without any of that: grab the `.vsix` from the [latest release](https://github.com/akhilsrivatsa/Sapphire-AI/releases) and either use the Extensions view's "Install from VSIX..." command, or `code --install-extension sapphireai-capture-<version>.vsix`. **Not on the VS Code Marketplace** — that needs a Microsoft/Azure DevOps publisher account, a separate step from packaging.
+
+To build a fresh `.vsix` yourself: `npm run compile && npx @vscode/vsce package` (needs Node ≥ 20 for `vsce` itself, even though the extension's own runtime target is lower).
 
 ## What's the same as the CLI, and what's different
 
@@ -35,7 +39,7 @@ To try it in a real VS Code window: open this folder in VS Code and press F5 (or
 
 ## Known gaps
 
-- **Not packaged/published.** Real distribution (an actual Marketplace listing, or at least a built `.vsix` someone can install) is a separate next step.
+- **Not on the Marketplace.** Installable today via the `.vsix` on [GitHub Releases](https://github.com/akhilsrivatsa/Sapphire-AI/releases), not a Marketplace search. A real listing needs a publisher account, a separate step.
 - **Auto-capture polls, it doesn't hook a real git push event.** VS Code's Git extension API has no reliable "a push just happened" signal, so it checks every few minutes whether HEAD is fully pushed and different from the last commit it captured. Not instant, but never redundant either.
 - **Auto-capture needs `gh`.** Without the GitHub CLI installed and authenticated, it can detect a fully-pushed commit but not which PR to attach it to, so it just waits rather than asking (there's no one to ask in the background).
 - **JetBrains is not supported.** VS Code was chosen first (larger install base, simpler extension API); a JetBrains plugin would need a separate implementation (Kotlin/IntelliJ Platform SDK), not a port of this one.
