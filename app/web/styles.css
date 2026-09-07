@@ -3397,6 +3397,194 @@ summary:focus-visible {
   line-height: 1.55;
 }
 
+/* Wraps every real comment thread (and an open compose box) attached to
+   one diff line -- breaks up the run of added/context lines around it,
+   the same way GitHub's own diff view does around an inline comment. */
+.inline-comment-thread-list {
+  margin: 4px 0;
+  padding: 0 12px;
+}
+
+.comment-thread {
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border: 1px solid #e3e0f7;
+  border-radius: 6px;
+  background: #faf9ff;
+  font-size: 12px;
+}
+
+.comment-thread-resolved {
+  opacity: 0.6;
+}
+
+.comment-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.comment-item > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.comment-item span {
+  font-weight: 700;
+  color: var(--ink, #1c1f26);
+}
+
+.comment-item small {
+  margin-left: 6px;
+  color: var(--faint);
+}
+
+.comment-item p {
+  margin: 2px 0 0;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.comment-github-link {
+  flex: 0 0 auto;
+  color: var(--faint);
+  text-decoration: none;
+}
+
+.comment-github-link:hover {
+  color: #5b4bc4;
+}
+
+.comment-reply {
+  margin: 6px 0 0 24px;
+  padding-top: 6px;
+  border-top: 1px solid #e3e0f7;
+}
+
+.comment-thread-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e3e0f7;
+}
+
+.comment-resolve-toggle,
+.comment-reply-toggle,
+.comment-compose-cancel {
+  padding: 3px 8px;
+  border: 1px solid #d6d1f0;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #5b4bc4;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.comment-resolve-toggle:hover,
+.comment-reply-toggle:hover,
+.comment-compose-cancel:hover {
+  border-color: #8b78e0;
+  background: #f3f1fc;
+}
+
+.comment-resolved-by {
+  color: var(--faint);
+}
+
+.comment-reply-box {
+  margin-top: 6px;
+  width: 100%;
+}
+
+.comment-error {
+  margin: 0 0 6px;
+  color: var(--warning);
+}
+
+.comment-compose,
+.comment-reply-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.comment-compose {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border: 1px solid #e3e0f7;
+  border-radius: 6px;
+  background: #faf9ff;
+}
+
+.comment-compose-input,
+.comment-reply-input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #d6d1f0;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.comment-compose-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.comment-compose-submit,
+.comment-reply-submit {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 3px;
+  background: #5b4bc4;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.comment-compose-submit:hover,
+.comment-reply-submit:hover {
+  background: #4a3ba8;
+}
+
+.comment-compose-submit:disabled,
+.comment-reply-submit:disabled {
+  background: #b8adf0;
+  cursor: default;
+}
+
+.discussion-comments {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #e3e0f7;
+}
+
+.discussion-comments h3 {
+  margin: 0 0 10px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--faint);
+}
+
+.discussion-inline-comment-hint {
+  margin: 0 0 10px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.review-live-empty-inline {
+  margin: 0 0 10px;
+  color: var(--faint);
+}
+
 .dryrun-panel {
   margin-top: 9px;
   padding-top: 9px;

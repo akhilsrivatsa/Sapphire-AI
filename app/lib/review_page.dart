@@ -20,6 +20,7 @@ import 'github_pr_control.dart';
 import 'models.dart';
 import 'navigation_routes.dart';
 import 'persistence.dart';
+import 'pr_comments_client.dart';
 import 'pr_split_client.dart';
 import 'pr_split_persistence.dart';
 import 'reviewer_identity.dart';
@@ -41,7 +42,7 @@ void _setHtml(web.HTMLElement element, String html) {
 
 /// Which of the selection toolbar's actions was clicked -- see
 /// [ReviewPage._actOnSelection].
-enum _SelectionAction { explain, usage, dryRun }
+enum _SelectionAction { explain, usage, dryRun, comment }
 
 /// Drives the review page for one PR: fetches its changed files, splits
 /// them into reviewable sections, and renders the interactive review UI —
@@ -90,6 +91,8 @@ class ReviewPage {
   final SplitPrClient _splitPrClient = const SplitPrClient();
   final GitHubPullRequestControlClient _pullRequestControlClient =
       const GitHubPullRequestControlClient();
+  final PullRequestCommentsClient _pullRequestCommentsClient =
+      const PullRequestCommentsClient();
 
   /// Cached "explain this block" results, keyed by a section id (the
   /// per-section button) or a synthetic `file:start:end` key (an ad-hoc
@@ -210,6 +213,35 @@ class ReviewPage {
   GitHubStackPullRequest? _nextStackPullRequestAfterMerge;
   ReviewWorkspaceTab _workspaceTab = ReviewWorkspaceTab.files;
 
+  /// Every comment thread on this PR -- general PR comments and inline
+  /// per-line comments alike, loaded together from `github-pr-comments`.
+  /// General ones render in the Discussion tab; inline ones render next to
+  /// their diff line (see `_renderInlineCommentsForLine`).
+  List<PullRequestCommentThread> _commentThreads = [];
+  bool _commentThreadsLoading = false;
+  String? _commentThreadsError;
+
+  /// A "start a new inline comment" compose box opened from the selection
+  /// toolbar's Comment button, keyed by file+line (`_commentLineKey`) so
+  /// it renders right at that line, not at the end of the file the way
+  /// Explain/Show usage panels do.
+  final Set<String> _commentComposeOpenKeys = {};
+  final Map<String, ({String filePath, int line})> _commentComposeTargetsByKey =
+      {};
+  final Set<String> _commentPostingKeys = {};
+  final Map<String, String> _commentPostErrorsByKey = {};
+
+  /// Which existing inline thread currently has its reply box open, and
+  /// which reply is currently being posted / most recently failed.
+  final Set<String> _openReplyThreadIds = {};
+  final Set<String> _replyPostingThreadIds = {};
+  final Map<String, String> _replyErrorsByThreadId = {};
+  final Set<String> _resolvingThreadIds = {};
+
+  bool _generalCommentComposeOpen = false;
+  bool _generalCommentPosting = false;
+  String? _generalCommentError;
+
   ReviewPage({
     required this.owner,
     required this.repo,
@@ -270,6 +302,7 @@ class ReviewPage {
     renderLoadingShell('Loading changed files');
     if (supabase.auth.currentSession != null) {
       unawaited(_loadPullRequestControl());
+      unawaited(_loadCommentThreads());
     }
 
     List<ChangedFile> files;
@@ -870,6 +903,7 @@ class ReviewPage {
     _attachGroupToggleListeners();
     _attachAgentContextListeners();
     _attachExplainListeners();
+    _attachCommentListeners();
     _attachDryRunListeners();
     _attachSplitListeners();
     _attachFilterListeners();
@@ -1432,6 +1466,176 @@ class ReviewPage {
       _pullRequestControlLoading = false;
       _refreshPullRequestControlSurface();
       _refreshReviewIntelligenceSurfaces();
+    }
+  }
+
+  /// Loads every comment thread on this PR at once -- general and inline
+  /// alike -- since both render from the same `_commentThreads` list (see
+  /// [_renderCommentsSection] and [_renderInlineCommentsForLine]). Called
+  /// again after any post/reply/resolve action instead of trying to patch
+  /// the in-memory list by hand, so it always ends up matching GitHub
+  /// exactly rather than drifting from a locally-guessed shape.
+  Future<void> _loadCommentThreads() async {
+    _commentThreadsLoading = true;
+    _commentThreadsError = null;
+    _render();
+    try {
+      _commentThreads = await _pullRequestCommentsClient.list(
+        owner: owner,
+        repo: repo,
+        number: prNumber,
+      );
+    } on PullRequestCommentsException catch (error) {
+      _commentThreadsError = error.message;
+    } catch (error) {
+      _commentThreadsError = 'Comments could not be loaded.';
+      web.console.error('Pull request comments failed: $error'.toJS);
+    } finally {
+      _commentThreadsLoading = false;
+      _render();
+    }
+  }
+
+  /// Posts a brand-new inline comment from the compose box at [key]
+  /// (opened via the selection toolbar's Comment button). Needs the PR's
+  /// current head commit, so this waits on `_pullRequestSnapshot` the same
+  /// way every other write action already does.
+  Future<void> _postInlineComment(
+    String key, {
+    required String filePath,
+    required int line,
+    required String body,
+  }) async {
+    final snapshot = _pullRequestSnapshot;
+    if (snapshot == null) {
+      _commentPostErrorsByKey[key] = 'Reconnect GitHub to post comments.';
+      _render();
+      return;
+    }
+    _commentPostingKeys.add(key);
+    _commentPostErrorsByKey.remove(key);
+    _render();
+    try {
+      await _pullRequestCommentsClient.createInlineComment(
+        owner: owner,
+        repo: repo,
+        number: prNumber,
+        body: body,
+        filePath: filePath,
+        line: line,
+        side: 'RIGHT',
+        commitSha: snapshot.pullRequest.headSha,
+      );
+      _commentComposeOpenKeys.remove(key);
+      _commentComposeTargetsByKey.remove(key);
+      await _loadCommentThreads();
+    } on PullRequestCommentsException catch (error) {
+      _commentPostErrorsByKey[key] = error.message;
+    } catch (error) {
+      _commentPostErrorsByKey[key] = 'Could not post this comment.';
+      web.console.error('Post inline comment failed: $error'.toJS);
+    } finally {
+      _commentPostingKeys.remove(key);
+      _render();
+    }
+  }
+
+  /// Posts a new top-level PR comment from the Discussion tab's compose
+  /// box -- not tied to any file, so unlike an inline comment this needs
+  /// no commit SHA.
+  Future<void> _postGeneralComment(String body) async {
+    _generalCommentPosting = true;
+    _generalCommentError = null;
+    _render();
+    try {
+      await _pullRequestCommentsClient.createGeneralComment(
+        owner: owner,
+        repo: repo,
+        number: prNumber,
+        body: body,
+      );
+      _generalCommentComposeOpen = false;
+      await _loadCommentThreads();
+    } on PullRequestCommentsException catch (error) {
+      _generalCommentError = error.message;
+    } catch (error) {
+      _generalCommentError = 'Could not post this comment.';
+      web.console.error('Post general comment failed: $error'.toJS);
+    } finally {
+      _generalCommentPosting = false;
+      _render();
+    }
+  }
+
+  /// Replies into an existing inline thread. [commentId] is that thread's
+  /// opening comment's real GitHub id (`replyTargetCommentId`) -- general
+  /// PR comments have no reply endpoint on GitHub's side, so this is only
+  /// ever called for an inline thread.
+  Future<void> _postReply(
+    String threadId, {
+    required int commentId,
+    required String body,
+  }) async {
+    _replyPostingThreadIds.add(threadId);
+    _replyErrorsByThreadId.remove(threadId);
+    _render();
+    try {
+      await _pullRequestCommentsClient.reply(
+        owner: owner,
+        repo: repo,
+        number: prNumber,
+        commentId: commentId,
+        body: body,
+      );
+      _openReplyThreadIds.remove(threadId);
+      await _loadCommentThreads();
+    } on PullRequestCommentsException catch (error) {
+      _replyErrorsByThreadId[threadId] = error.message;
+    } catch (error) {
+      _replyErrorsByThreadId[threadId] = 'Could not post this reply.';
+      web.console.error('Post reply failed: $error'.toJS);
+    } finally {
+      _replyPostingThreadIds.remove(threadId);
+      _render();
+    }
+  }
+
+  /// Resolves or reopens an inline thread on GitHub -- needs that
+  /// thread's GraphQL node id (`graphqlThreadId`), not its REST comment
+  /// id, since resolution is a GraphQL-only concept (see
+  /// `github-pr-comments`'s own comment on this).
+  Future<void> _toggleThreadResolved(
+    String threadId, {
+    required bool currentlyResolved,
+  }) async {
+    final graphqlThreadId = _threadById(threadId)?.graphqlThreadId;
+    if (graphqlThreadId == null) return;
+    _resolvingThreadIds.add(threadId);
+    _render();
+    try {
+      if (currentlyResolved) {
+        await _pullRequestCommentsClient.unresolveThread(
+          owner: owner,
+          repo: repo,
+          number: prNumber,
+          threadId: graphqlThreadId,
+        );
+      } else {
+        await _pullRequestCommentsClient.resolveThread(
+          owner: owner,
+          repo: repo,
+          number: prNumber,
+          threadId: graphqlThreadId,
+        );
+      }
+      await _loadCommentThreads();
+    } on PullRequestCommentsException catch (error) {
+      web.console.error('Toggle thread resolved failed: ${error.message}'.toJS);
+    } catch (error) {
+      web.console.error('Toggle thread resolved failed: $error'.toJS);
+    } finally {
+      _resolvingThreadIds.remove(threadId);
+      _render();
     }
   }
 
@@ -2048,60 +2252,131 @@ class ReviewPage {
       '<p>Human decisions and pending review requests stay aligned with GitHub.</p></div>'
       '<span class="live-data-pill"><i></i>GitHub live</span></div>',
     );
-    buffer.writeln(
-      _backendDataNote(
-        'Conversation threads',
-        'Inline comments, replies, and resolved-thread state.',
-      ),
-    );
     if (snapshot == null) {
       buffer.writeln(
         '<div class="review-live-empty"><span class="spinner-small"></span>'
         '<p><strong>Syncing review activity</strong><em>GitHub decisions will appear here.</em></p></div>',
       );
-      return buffer.toString();
+    } else {
+      final reviewedLogins = snapshot.reviews
+          .map((review) => review.login.toLowerCase())
+          .toSet();
+      final activityCount =
+          snapshot.reviews.length +
+          snapshot.requestedReviewers
+              .where(
+                (reviewer) =>
+                    !reviewedLogins.contains(reviewer.login.toLowerCase()),
+              )
+              .length;
+      buffer.writeln(
+        '<div class="discussion-summary"><strong>$activityCount</strong>'
+        '<span>${activityCount == 1 ? 'active reviewer' : 'active reviewers'}</span>'
+        '<small>${snapshot.reviewRequirements.approvalCount} approved</small></div>',
+      );
+      if (activityCount == 0) {
+        buffer.writeln(
+          '<div class="review-live-empty"><p><strong>No review activity yet</strong>'
+          '<em>Request a reviewer from the GitHub control rail.</em></p></div>',
+        );
+      } else {
+        buffer.writeln('<div class="discussion-list">');
+        for (final review in snapshot.reviews) {
+          buffer.writeln(
+            '<article>${_reviewerAvatar(review.login, review.avatarUrl)}<div>'
+            '<span>${_escapeHtml(review.login)}</span><strong>${_reviewStateLabel(review.state)}</strong>'
+            '<small>${review.submittedAt == null ? 'Submitted on GitHub' : _relativeTime(review.submittedAt!)}</small>'
+            '</div><i class="review-state-${_escapeHtml(review.state)}"></i></article>',
+          );
+        }
+        for (final reviewer in snapshot.requestedReviewers) {
+          if (reviewedLogins.contains(reviewer.login.toLowerCase())) continue;
+          buffer.writeln(
+            '<article>${_reviewerAvatar(reviewer.login, reviewer.avatarUrl)}<div>'
+            '<span>${_escapeHtml(reviewer.login)}</span><strong>Review requested</strong>'
+            '<small>Waiting for a decision</small></div><i class="review-state-pending"></i></article>',
+          );
+        }
+        buffer.writeln('</div>');
+      }
     }
-    final reviewedLogins = snapshot.reviews
-        .map((review) => review.login.toLowerCase())
-        .toSet();
-    final activityCount =
-        snapshot.reviews.length +
-        snapshot.requestedReviewers
-            .where(
-              (reviewer) =>
-                  !reviewedLogins.contains(reviewer.login.toLowerCase()),
-            )
-            .length;
-    buffer.writeln(
-      '<div class="discussion-summary"><strong>$activityCount</strong>'
-      '<span>${activityCount == 1 ? 'active reviewer' : 'active reviewers'}</span>'
-      '<small>${snapshot.reviewRequirements.approvalCount} approved</small></div>',
+    buffer.write(_renderCommentsSection());
+    return buffer.toString();
+  }
+
+  /// The Discussion tab's real comments section: general PR comments in a
+  /// flat list (with a compose box to add one), plus a note pointing at
+  /// how many inline comments exist -- those render next to their diff
+  /// lines instead (see [_renderInlineCommentsForLine]), not duplicated
+  /// here.
+  String _renderCommentsSection() {
+    final buffer = StringBuffer(
+      '<div class="discussion-comments"><h3>Comments</h3>',
     );
-    if (activityCount == 0) {
-      buffer.writeln(
-        '<div class="review-live-empty"><p><strong>No review activity yet</strong>'
-        '<em>Request a reviewer from the GitHub control rail.</em></p></div>',
+    if (_commentThreadsLoading) {
+      buffer.write(
+        '<div class="review-live-empty"><span class="spinner-small"></span>'
+        '<p><strong>Loading comments</strong></p></div>',
       );
-      return buffer.toString();
+    } else if (_commentThreadsError != null) {
+      buffer.write(
+        '<p class="comment-error">${_escapeHtml(_commentThreadsError!)} '
+        '<button id="retry-comment-threads">Try again</button></p>',
+      );
+    } else {
+      final general = _commentThreads
+          .where((thread) => thread.kind == PullRequestCommentKind.general)
+          .toList();
+      final inlineCount = _commentThreads.length - general.length;
+      if (general.isEmpty && inlineCount == 0) {
+        buffer.write(
+          '<p class="review-live-empty-inline">No comments yet.</p>',
+        );
+      } else {
+        if (inlineCount > 0) {
+          buffer.write(
+            '<p class="discussion-inline-comment-hint">$inlineCount inline '
+            '${inlineCount == 1 ? 'comment' : 'comments'} on the diff, shown next to the relevant lines.</p>',
+          );
+        }
+        for (final thread in general) {
+          buffer.write(
+            '<div class="comment-thread" data-thread-id="${_escapeHtml(thread.id)}">'
+            '${_renderOneComment(thread.author, thread.body, thread.createdAt, thread.url)}'
+            '</div>',
+          );
+        }
+      }
     }
-    buffer.writeln('<div class="discussion-list">');
-    for (final review in snapshot.reviews) {
-      buffer.writeln(
-        '<article>${_reviewerAvatar(review.login, review.avatarUrl)}<div>'
-        '<span>${_escapeHtml(review.login)}</span><strong>${_reviewStateLabel(review.state)}</strong>'
-        '<small>${review.submittedAt == null ? 'Submitted on GitHub' : _relativeTime(review.submittedAt!)}</small>'
-        '</div><i class="review-state-${_escapeHtml(review.state)}"></i></article>',
+    buffer.write(_renderGeneralCommentCompose());
+    buffer.write('</div>');
+    return buffer.toString();
+  }
+
+  /// The Discussion tab's "Add a comment" control -- a plain entry button
+  /// until clicked, then a compose box, matching the same open/compose
+  /// pattern as an inline comment.
+  String _renderGeneralCommentCompose() {
+    if (!_generalCommentComposeOpen) {
+      return '<button id="open-general-comment" class="control-secondary">Add a comment</button>';
+    }
+    final buffer = StringBuffer(
+      '<div class="comment-compose" data-compose-key="general">',
+    );
+    if (_generalCommentError != null) {
+      buffer.write(
+        '<p class="comment-error">${_escapeHtml(_generalCommentError!)}</p>',
       );
     }
-    for (final reviewer in snapshot.requestedReviewers) {
-      if (reviewedLogins.contains(reviewer.login.toLowerCase())) continue;
-      buffer.writeln(
-        '<article>${_reviewerAvatar(reviewer.login, reviewer.avatarUrl)}<div>'
-        '<span>${_escapeHtml(reviewer.login)}</span><strong>Review requested</strong>'
-        '<small>Waiting for a decision</small></div><i class="review-state-pending"></i></article>',
-      );
-    }
-    buffer.writeln('</div>');
+    buffer.write(
+      '<textarea id="general-comment-input" rows="3" '
+      'placeholder="Leave a comment on this pull request…"></textarea>'
+      '<div class="comment-compose-actions">'
+      '<button id="cancel-general-comment">Cancel</button>'
+      '<button id="submit-general-comment" ${_generalCommentPosting ? 'disabled' : ''}>'
+      '${_generalCommentPosting ? 'Posting…' : 'Comment'}</button>'
+      '</div></div>',
+    );
     return buffer.toString();
   }
 
@@ -2357,7 +2632,7 @@ class ReviewPage {
     buffer.writeln('</div>');
     buffer.writeln(
       '<pre class="diff" data-file="${_escapeHtml(section.filePath)}">'
-      '${_renderDiffLines(diffText, section.startLine)}'
+      '${_renderDiffLines(diffText, section.startLine, section.filePath)}'
       '</pre>',
     );
     if (explainOpen) {
@@ -2655,8 +2930,9 @@ class ReviewPage {
       final variableName = button.getAttribute('data-variable-name')!;
       button.addEventListener(
         'click',
-        ((web.Event _) => unawaited(_fetchUsage(key, variableName: variableName)))
-            .toJS,
+        ((web.Event _) => unawaited(
+          _fetchUsage(key, variableName: variableName),
+        )).toJS,
       );
     }
 
@@ -2676,7 +2952,9 @@ class ReviewPage {
       );
     }
 
-    final usageJumpButtons = outputElement.querySelectorAll('button.usage-jump');
+    final usageJumpButtons = outputElement.querySelectorAll(
+      'button.usage-jump',
+    );
     for (var i = 0; i < usageJumpButtons.length; i++) {
       final button = usageJumpButtons.item(i) as web.HTMLButtonElement;
       final filePath = button.getAttribute('data-usage-file')!;
@@ -2703,6 +2981,154 @@ class ReviewPage {
     }
   }
 
+  /// Wires up every comment control: posting a new inline comment or
+  /// general PR comment, cancelling either compose box, opening/posting a
+  /// reply, and resolving/reopening a thread. Re-queried and reattached on
+  /// every [_render] the same way [_attachExplainListeners] is, since
+  /// [_render] replaces `outputElement`'s whole innerHTML each time.
+  void _attachCommentListeners() {
+    final composeSubmitButtons = outputElement.querySelectorAll(
+      'button.comment-compose-submit',
+    );
+    for (var i = 0; i < composeSubmitButtons.length; i++) {
+      final button = composeSubmitButtons.item(i) as web.HTMLButtonElement;
+      final key = button.getAttribute('data-compose-key')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          final textarea = outputElement.querySelector(
+            'textarea.comment-compose-input[data-compose-key="${_cssEscape(key)}"]',
+          ) as web.HTMLTextAreaElement?;
+          final body = textarea?.value.trim() ?? '';
+          if (body.isEmpty) return;
+          final target = _commentComposeTargetsByKey[key];
+          if (target == null) return;
+          unawaited(
+            _postInlineComment(
+              key,
+              filePath: target.filePath,
+              line: target.line,
+              body: body,
+            ),
+          );
+        }).toJS,
+      );
+    }
+
+    final composeCancelButtons = outputElement.querySelectorAll(
+      'button.comment-compose-cancel',
+    );
+    for (var i = 0; i < composeCancelButtons.length; i++) {
+      final button = composeCancelButtons.item(i) as web.HTMLButtonElement;
+      final key = button.getAttribute('data-compose-key')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          _commentComposeOpenKeys.remove(key);
+          _commentComposeTargetsByKey.remove(key);
+          _commentPostErrorsByKey.remove(key);
+          _render();
+        }).toJS,
+      );
+    }
+
+    final replyToggleButtons = outputElement.querySelectorAll(
+      'button.comment-reply-toggle',
+    );
+    for (var i = 0; i < replyToggleButtons.length; i++) {
+      final button = replyToggleButtons.item(i) as web.HTMLButtonElement;
+      final threadId = button.getAttribute('data-thread-id')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          if (_openReplyThreadIds.contains(threadId)) {
+            _openReplyThreadIds.remove(threadId);
+          } else {
+            _openReplyThreadIds.add(threadId);
+          }
+          _render();
+        }).toJS,
+      );
+    }
+
+    final replySubmitButtons = outputElement.querySelectorAll(
+      'button.comment-reply-submit',
+    );
+    for (var i = 0; i < replySubmitButtons.length; i++) {
+      final button = replySubmitButtons.item(i) as web.HTMLButtonElement;
+      final threadId = button.getAttribute('data-thread-id')!;
+      final commentId = int.parse(button.getAttribute('data-comment-id')!);
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          final textarea = outputElement.querySelector(
+            'textarea.comment-reply-input[data-thread-id="${_cssEscape(threadId)}"]',
+          ) as web.HTMLTextAreaElement?;
+          final body = textarea?.value.trim() ?? '';
+          if (body.isEmpty) return;
+          unawaited(_postReply(threadId, commentId: commentId, body: body));
+        }).toJS,
+      );
+    }
+
+    final resolveButtons = outputElement.querySelectorAll(
+      'button.comment-resolve-toggle',
+    );
+    for (var i = 0; i < resolveButtons.length; i++) {
+      final button = resolveButtons.item(i) as web.HTMLButtonElement;
+      final threadId = button.getAttribute('data-thread-id')!;
+      final currentlyResolved = button.getAttribute('data-resolved') == 'true';
+      button.addEventListener(
+        'click',
+        ((web.Event _) => unawaited(
+          _toggleThreadResolved(threadId, currentlyResolved: currentlyResolved),
+        )).toJS,
+      );
+    }
+
+    outputElement
+        .querySelector('#retry-comment-threads')
+        ?.addEventListener(
+          'click',
+          ((web.Event _) => unawaited(_loadCommentThreads())).toJS,
+        );
+
+    outputElement
+        .querySelector('#open-general-comment')
+        ?.addEventListener(
+          'click',
+          ((web.Event _) {
+            _generalCommentComposeOpen = true;
+            _render();
+          }).toJS,
+        );
+
+    outputElement
+        .querySelector('#cancel-general-comment')
+        ?.addEventListener(
+          'click',
+          ((web.Event _) {
+            _generalCommentComposeOpen = false;
+            _generalCommentError = null;
+            _render();
+          }).toJS,
+        );
+
+    outputElement
+        .querySelector('#submit-general-comment')
+        ?.addEventListener(
+          'click',
+          ((web.Event _) {
+            final textarea = outputElement.querySelector(
+              '#general-comment-input',
+            ) as web.HTMLTextAreaElement?;
+            final body = textarea?.value.trim() ?? '';
+            if (body.isEmpty) return;
+            unawaited(_postGeneralComment(body));
+          }).toJS,
+        );
+  }
+
   /// Wires every control inside a "dry run" section: running with typed
   /// or AI-generated inputs, retrying after a failure, stepping through
   /// an already-fetched result, and clearing a result to edit inputs.
@@ -2714,11 +3140,9 @@ class ReviewPage {
       button.addEventListener(
         'click',
         ((web.Event _) {
-          final input =
-              outputElement.querySelector(
-                    'input.dryrun-input[data-dryrun-key="${_cssEscape(key)}"]',
-                  )
-                  as web.HTMLInputElement?;
+          final input = outputElement.querySelector(
+            'input.dryrun-input[data-dryrun-key="${_cssEscape(key)}"]',
+          ) as web.HTMLInputElement?;
           final text = input?.value.trim();
           _runDryRun(
             key,
@@ -2746,9 +3170,10 @@ class ReviewPage {
       final key = button.getAttribute('data-dryrun-key')!;
       button.addEventListener(
         'click',
-        ((web.Event _) =>
-                _runDryRun(key, inputsText: _dryRunInputsTextByKey[key]))
-            .toJS,
+        ((web.Event _) => _runDryRun(
+          key,
+          inputsText: _dryRunInputsTextByKey[key],
+        )).toJS,
       );
     }
 
@@ -2787,7 +3212,9 @@ class ReviewPage {
   /// retrying/recomputing a split, opening one group as a filtered
   /// review view, and clearing that filter.
   void _attachSplitListeners() {
-    final entryButtons = outputElement.querySelectorAll('button.split-entry-btn');
+    final entryButtons = outputElement.querySelectorAll(
+      'button.split-entry-btn',
+    );
     for (var i = 0; i < entryButtons.length; i++) {
       (entryButtons.item(i) as web.HTMLButtonElement).addEventListener(
         'click',
@@ -2817,7 +3244,9 @@ class ReviewPage {
         'click',
         ((web.Event _) {
           final result = _splitResult;
-          if (result == null || index == null || index >= result.groups.length) {
+          if (result == null ||
+              index == null ||
+              index >= result.groups.length) {
             return;
           }
           final group = result.groups[index];
@@ -2894,7 +3323,9 @@ class ReviewPage {
   /// wiping out the very selection this is reacting to.
   void _handleSelectionChange() {
     final selection = web.window.getSelection();
-    if (selection == null || selection.isCollapsed || selection.rangeCount == 0) {
+    if (selection == null ||
+        selection.isCollapsed ||
+        selection.rangeCount == 0) {
       _hideSelectionToolbar();
       return;
     }
@@ -2909,7 +3340,10 @@ class ReviewPage {
     final endFile = _filePathFromNode(range.endContainer);
     final lineA = _lineNumberFromNode(range.startContainer);
     final lineB = _lineNumberFromNode(range.endContainer);
-    if (startFile == null || startFile != endFile || lineA == null || lineB == null) {
+    if (startFile == null ||
+        startFile != endFile ||
+        lineA == null ||
+        lineB == null) {
       _hideSelectionToolbar();
       return;
     }
@@ -2978,19 +3412,23 @@ class ReviewPage {
       toolbar,
       '<button class="selection-toolbar-btn" data-selection-action="explain">Explain</button>'
       '<button class="selection-toolbar-btn" data-selection-action="dryrun">Dry run</button>'
-      '<button class="selection-toolbar-btn selection-toolbar-usage" data-selection-action="usage">Show usage</button>',
+      '<button class="selection-toolbar-btn selection-toolbar-usage" data-selection-action="usage">Show usage</button>'
+      '<button class="selection-toolbar-btn" data-selection-action="comment">Comment</button>',
     );
     web.document.body?.appendChild(toolbar);
 
-    final explainBtn =
-        toolbar.querySelector('[data-selection-action="explain"]')
-            as web.HTMLButtonElement;
-    final dryRunBtn =
-        toolbar.querySelector('[data-selection-action="dryrun"]')
-            as web.HTMLButtonElement;
-    final usageBtn =
-        toolbar.querySelector('[data-selection-action="usage"]')
-            as web.HTMLButtonElement;
+    final explainBtn = toolbar.querySelector(
+      '[data-selection-action="explain"]',
+    ) as web.HTMLButtonElement;
+    final dryRunBtn = toolbar.querySelector(
+      '[data-selection-action="dryrun"]',
+    ) as web.HTMLButtonElement;
+    final usageBtn = toolbar.querySelector(
+      '[data-selection-action="usage"]',
+    ) as web.HTMLButtonElement;
+    final commentBtn = toolbar.querySelector(
+      '[data-selection-action="comment"]',
+    ) as web.HTMLButtonElement;
     explainBtn.addEventListener(
       'click',
       ((web.Event _) => _actOnSelection(_SelectionAction.explain)).toJS,
@@ -3002,6 +3440,10 @@ class ReviewPage {
     usageBtn.addEventListener(
       'click',
       ((web.Event _) => _actOnSelection(_SelectionAction.usage)).toJS,
+    );
+    commentBtn.addEventListener(
+      'click',
+      ((web.Event _) => _actOnSelection(_SelectionAction.comment)).toJS,
     );
 
     _selectionToolbarElement = toolbar;
@@ -3034,13 +3476,36 @@ class ReviewPage {
   /// click (see [_runDryRun]), since unlike the other two, it depends on
   /// input the reviewer hasn't provided yet. Clears the browser's visual
   /// selection either way, since it's now been acted on.
+  ///
+  /// "Comment" is handled separately from the other three: those open a
+  /// panel keyed by the selected range, rendered at the end of the file
+  /// (see `_renderOpenSelectionPanelsForFile`); a comment instead opens a
+  /// compose box keyed by file+line, rendered inline right next to that
+  /// line (see `_renderInlineCommentsForLine`) -- the same place an
+  /// already-posted thread on that line shows up.
   void _actOnSelection(_SelectionAction action) {
     final pending = _pendingSelection;
     if (pending == null) return;
     _hideSelectionToolbar();
     web.window.getSelection()?.removeAllRanges();
 
-    final key = _selectionKey(pending.filePath, pending.startLine, pending.endLine);
+    if (action == _SelectionAction.comment) {
+      final lineKey = _commentLineKey(pending.filePath, pending.endLine);
+      _commentComposeOpenKeys.add(lineKey);
+      _commentComposeTargetsByKey[lineKey] = (
+        filePath: pending.filePath,
+        line: pending.endLine,
+      );
+      _render();
+      _highlightDiffLine(pending.filePath, pending.endLine);
+      return;
+    }
+
+    final key = _selectionKey(
+      pending.filePath,
+      pending.startLine,
+      pending.endLine,
+    );
     _explainTargetsByKey[key] = (
       filePath: pending.filePath,
       startLine: pending.startLine,
@@ -3061,6 +3526,8 @@ class ReviewPage {
         unawaited(_fetchUsage(key, variableName: pending.selectedText));
       case _SelectionAction.dryRun:
         _dryRunRequestedKeys.add(key);
+      case _SelectionAction.comment:
+        break; // Handled above, before this switch.
     }
     _render();
     _scrollToPanel(key);
@@ -3075,9 +3542,9 @@ class ReviewPage {
   /// at all -- found live, this is exactly what made "Show usage" look
   /// like it wasn't doing anything.
   void _scrollToPanel(String key) {
-    final panel =
-        outputElement.querySelector('[data-panel-key="${_cssEscape(key)}"]')
-            as web.HTMLElement?;
+    final panel = outputElement.querySelector(
+      '[data-panel-key="${_cssEscape(key)}"]',
+    ) as web.HTMLElement?;
     panel?.scrollIntoView(
       web.ScrollIntoViewOptions(behavior: 'smooth', block: 'nearest'),
     );
@@ -3622,7 +4089,13 @@ class ReviewPage {
   /// A removed line has no line number in the current file -- it's still
   /// shown, just without a `data-line`, so a selection touching only
   /// removed lines has nothing to anchor an on-demand action to.
-  String _renderDiffLines(String diffText, int startLine) {
+  /// [filePath] is only needed to look up whether any line in this diff
+  /// has a real comment thread (or an open compose box) attached to it --
+  /// when one does, the run of same-colored lines is split right after
+  /// that line so the thread can render as its own block in between (see
+  /// [_renderInlineCommentsForLine]), the same way GitHub's own diff view
+  /// breaks up a hunk around an inline comment.
+  String _renderDiffLines(String diffText, int startLine, String filePath) {
     final lines = diffText.split('\n');
     final buffer = StringBuffer();
     String? currentClass;
@@ -3634,6 +4107,7 @@ class ReviewPage {
       buffer.write('<div class="$currentClass">');
       buffer.write(currentEntries.join('\n'));
       buffer.write('</div>');
+      currentEntries.clear();
     }
 
     for (var i = 0; i < lines.length; i++) {
@@ -3650,7 +4124,6 @@ class ReviewPage {
       if (cssClass != currentClass) {
         flushGroup();
         currentClass = cssClass;
-        currentEntries.clear();
       }
 
       if (isHeaderLine || cssClass == 'diff-removed') {
@@ -3662,6 +4135,11 @@ class ReviewPage {
       currentEntries.add(
         '<span class="diff-line" data-line="$lineNumber">${_escapeHtml(line)}</span>',
       );
+      final inlineComments = _renderInlineCommentsForLine(filePath, lineNumber);
+      if (inlineComments.isNotEmpty) {
+        flushGroup();
+        buffer.write(inlineComments);
+      }
       lineNumber++;
     }
     flushGroup();
@@ -3675,6 +4153,162 @@ class ReviewPage {
   /// separate parallel set of state for selections.
   String _selectionKey(String filePath, int startLine, int endLine) =>
       'sel:$filePath|$startLine|$endLine';
+
+  /// A stable key for one diff line's "start a new inline comment" compose
+  /// box -- keyed by file+line rather than a range, since a real GitHub
+  /// inline comment attaches to exactly one line.
+  String _commentLineKey(String filePath, int line) => 'line:$filePath|$line';
+
+  PullRequestCommentThread? _threadById(String threadId) {
+    for (final thread in _commentThreads) {
+      if (thread.id == threadId) return thread;
+    }
+    return null;
+  }
+
+  /// Renders every real inline comment thread already posted on
+  /// [filePath]:[line], plus a compose box if the reviewer just opened one
+  /// there via the selection toolbar's Comment button -- both live right
+  /// next to that exact diff line (see [_renderDiffLines]), not tucked
+  /// away at the end of the file the way Explain/Show usage panels are.
+  /// Returns an empty string when there's nothing to show here at all, so
+  /// most lines cost nothing extra to render.
+  String _renderInlineCommentsForLine(String filePath, int line) {
+    final threads = _commentThreads
+        .where(
+          (thread) =>
+              thread.kind == PullRequestCommentKind.inline &&
+              thread.filePath == filePath &&
+              thread.line == line,
+        )
+        .toList();
+    final composeKey = _commentLineKey(filePath, line);
+    final composeOpen = _commentComposeOpenKeys.contains(composeKey);
+    if (threads.isEmpty && !composeOpen) return '';
+
+    final buffer = StringBuffer('<div class="inline-comment-thread-list">');
+    for (final thread in threads) {
+      buffer.write(_renderCommentThread(thread));
+    }
+    if (composeOpen) {
+      buffer.write(
+        _renderCommentComposeBox(composeKey, filePath: filePath, line: line),
+      );
+    }
+    buffer.writeln('</div>');
+    return buffer.toString();
+  }
+
+  /// One inline comment thread: the opening comment, every reply under
+  /// it, and (when applicable) a resolve/reopen toggle and a reply box.
+  String _renderCommentThread(PullRequestCommentThread thread) {
+    final buffer = StringBuffer(
+      '<div class="comment-thread${thread.resolved == true ? ' comment-thread-resolved' : ''}" '
+      'data-thread-id="${_escapeHtml(thread.id)}">',
+    );
+    buffer.write(
+      _renderOneComment(
+        thread.author,
+        thread.body,
+        thread.createdAt,
+        thread.url,
+      ),
+    );
+    for (final reply in thread.replies) {
+      buffer.write(
+        '<div class="comment-reply">'
+        '${_renderOneComment(reply.author, reply.body, reply.createdAt, reply.url)}'
+        '</div>',
+      );
+    }
+
+    buffer.write('<div class="comment-thread-actions">');
+    if (thread.canToggleResolved) {
+      final resolving = _resolvingThreadIds.contains(thread.id);
+      buffer.write(
+        '<button class="comment-resolve-toggle" data-thread-id="${_escapeHtml(thread.id)}" '
+        'data-resolved="${thread.resolved == true}" ${resolving ? 'disabled' : ''}>'
+        '${resolving ? 'Working…' : (thread.resolved == true ? 'Reopen' : 'Resolve')}</button>',
+      );
+      if (thread.resolved == true && thread.resolvedBy != null) {
+        buffer.write(
+          '<small class="comment-resolved-by">Resolved by ${_escapeHtml(thread.resolvedBy!)}</small>',
+        );
+      }
+    }
+    final replyTargetCommentId = thread.replyTargetCommentId;
+    if (replyTargetCommentId != null) {
+      final replyOpen = _openReplyThreadIds.contains(thread.id);
+      buffer.write(
+        '<button class="comment-reply-toggle" data-thread-id="${_escapeHtml(thread.id)}">'
+        '${replyOpen ? 'Cancel reply' : 'Reply'}</button>',
+      );
+      if (replyOpen) {
+        final posting = _replyPostingThreadIds.contains(thread.id);
+        final error = _replyErrorsByThreadId[thread.id];
+        buffer.write('<div class="comment-reply-box">');
+        if (error != null) {
+          buffer.write('<p class="comment-error">${_escapeHtml(error)}</p>');
+        }
+        buffer.write(
+          '<textarea class="comment-reply-input" data-thread-id="${_escapeHtml(thread.id)}" '
+          'rows="2" placeholder="Reply…"></textarea>'
+          '<button class="comment-reply-submit" data-thread-id="${_escapeHtml(thread.id)}" '
+          'data-comment-id="$replyTargetCommentId" ${posting ? 'disabled' : ''}>'
+          '${posting ? 'Posting…' : 'Reply'}</button>',
+        );
+        buffer.write('</div>');
+      }
+    }
+    buffer.write('</div>'); // comment-thread-actions
+    buffer.write('</div>'); // comment-thread
+    return buffer.toString();
+  }
+
+  /// One comment or reply's author line, body, and a link back to the
+  /// real comment on GitHub -- shared by every place a single comment
+  /// renders (an inline thread's opening comment, its replies, and a
+  /// general PR comment in the Discussion tab).
+  String _renderOneComment(
+    PullRequestCommentAuthor author,
+    String body,
+    DateTime createdAt,
+    String url,
+  ) =>
+      '<div class="comment-item">${_reviewerAvatar(author.login, author.avatarUrl)}'
+      '<div><span>${_escapeHtml(author.login)}</span>'
+      '<small>${_relativeTime(createdAt)}</small>'
+      '<p>${_escapeHtml(body)}</p></div>'
+      '<a class="comment-github-link" href="${_escapeHtml(url)}" target="_blank" '
+      'rel="noopener" title="View on GitHub">↗</a></div>';
+
+  /// The textarea + Comment/Cancel buttons for starting a brand new
+  /// inline comment on [filePath]:[line], opened via the selection
+  /// toolbar's Comment button (see [_actOnSelection]).
+  String _renderCommentComposeBox(
+    String key, {
+    required String filePath,
+    required int line,
+  }) {
+    final posting = _commentPostingKeys.contains(key);
+    final error = _commentPostErrorsByKey[key];
+    final buffer = StringBuffer(
+      '<div class="comment-compose" data-compose-key="${_escapeHtml(key)}">',
+    );
+    if (error != null) {
+      buffer.write('<p class="comment-error">${_escapeHtml(error)}</p>');
+    }
+    buffer.write(
+      '<textarea class="comment-compose-input" data-compose-key="${_escapeHtml(key)}" '
+      'rows="2" placeholder="Leave a comment on this line…"></textarea>'
+      '<div class="comment-compose-actions">'
+      '<button class="comment-compose-cancel" data-compose-key="${_escapeHtml(key)}">Cancel</button>'
+      '<button class="comment-compose-submit" data-compose-key="${_escapeHtml(key)}" ${posting ? 'disabled' : ''}>'
+      '${posting ? 'Posting…' : 'Comment'}</button>'
+      '</div></div>',
+    );
+    return buffer.toString();
+  }
 
   /// Renders every currently-open selection-based explain panel that
   /// belongs to [filePath] -- placed at the end of that file's block, so
@@ -3710,10 +4344,12 @@ class ReviewPage {
       '<div class="explain-panel" data-panel-key="${_escapeHtml(key)}">',
     );
     if (headerLabel != null) {
-      buffer.writeln('<div class="explain-panel-header">'
-          '<span>${_escapeHtml(headerLabel)}</span>'
-          '<button class="explain-panel-close" data-explain-section-id="$key">&times;</button>'
-          '</div>');
+      buffer.writeln(
+        '<div class="explain-panel-header">'
+        '<span>${_escapeHtml(headerLabel)}</span>'
+        '<button class="explain-panel-close" data-explain-section-id="$key">&times;</button>'
+        '</div>',
+      );
     }
 
     if (_explainLoadingSectionIds.contains(key)) {
@@ -3760,9 +4396,7 @@ class ReviewPage {
       '<p class="explain-text">${_escapeHtml(result.explanation)}</p>',
     );
     if (result.notableVariables.isNotEmpty) {
-      buffer.writeln(
-        '<div class="explain-variables"><span>Show usage:</span>',
-      );
+      buffer.writeln('<div class="explain-variables"><span>Show usage:</span>');
       for (final variable in result.notableVariables) {
         final active = _usageVariableByKey[key] == variable;
         buffer.writeln(
