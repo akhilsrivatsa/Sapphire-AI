@@ -172,9 +172,9 @@ Repository/workspace queues need recently pushed branches with no open PR yet:
 
 Exclude default branches and branches with an open PR. Same GitHub App installation boundary as the workspace repository list.
 
-### Pull request conversations
+### Pull request conversations — done (2026-09-06)
 
-The `Discussion` tab needs GitHub review comments, issue comments, replies, and thread resolution state: stable id, author, body, timestamps, file path/line/side when applicable, reply list, resolution state, resolver, GitHub URL — preserving GitHub ordering. Future writes must use the signed-in user's own token so GitHub attributes them to the human.
+`github-pr-comments` (`docs/changes/0039`) reads and writes real GitHub review comments, issue comments, and replies, grouped into threads: stable id, author, body, timestamps, file path/line/side when applicable, reply list, resolution state, resolver, GitHub URL. Resolution state is the one piece GitHub only exposes via GraphQL (`reviewThreads.isResolved`/`resolvedBy`, `resolveReviewThread`/`unresolveReviewThread`) — everything else is REST, matching every other GitHub integration in this codebase. Every write uses the signed-in user's own token, same convention as `github-pr-control`. Inline threads render next to their diff line in `review_page.dart`; general comments render in the Discussion tab.
 
 ### Authored test plans
 
