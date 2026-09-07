@@ -242,6 +242,14 @@ class ReviewPage {
   bool _generalCommentPosting = false;
   String? _generalCommentError;
 
+  /// The signed-in reviewer's own private notes, keyed by section id --
+  /// never anyone else's, enforced by `reviewer_notes`' row-level
+  /// security. Only ever populated when persistence is on (see [load]).
+  Map<String, String> _reviewerNotesBySectionId = {};
+  final Set<String> _openNoteSectionIds = {};
+  final Set<String> _noteSavingSectionIds = {};
+  final Map<String, String> _noteSaveErrorsBySectionId = {};
+
   ReviewPage({
     required this.owner,
     required this.repo,
@@ -382,6 +390,9 @@ class ReviewPage {
         savedState = await loadReviewStates(
           sectionIds: sectionIdByStableId.values.toList(),
         );
+        _reviewerNotesBySectionId = await loadReviewerNotes(
+          sectionIds: sectionIdByStableId.values.toList(),
+        );
       } catch (e) {
         _renderCentered(
           '<p class="error">Failed to load review state: ${_escapeHtml(e.toString())}</p>',
@@ -393,6 +404,7 @@ class ReviewPage {
         for (final stableId in chunksByStableId.keys) stableId: stableId,
       };
       savedState = {};
+      _reviewerNotesBySectionId = {};
     }
 
     try {
@@ -904,6 +916,7 @@ class ReviewPage {
     _attachAgentContextListeners();
     _attachExplainListeners();
     _attachCommentListeners();
+    _attachNoteListeners();
     _attachDryRunListeners();
     _attachSplitListeners();
     _attachFilterListeners();
@@ -2629,6 +2642,15 @@ class ReviewPage {
         'data-explain-section-id="${section.id}" aria-expanded="$explainOpen">Explain</button>',
       );
     }
+    final noteOpen = _openNoteSectionIds.contains(section.id);
+    final hasNote = (_reviewerNotesBySectionId[section.id] ?? '').isNotEmpty;
+    if (_pullRequestId != null) {
+      buffer.writeln(
+        '<button class="note-btn${noteOpen ? ' note-btn-active' : ''}${hasNote ? ' note-btn-has-note' : ''}" '
+        'data-note-section-id="${section.id}" aria-expanded="$noteOpen" '
+        'title="Private note -- only you can see this">Note</button>',
+      );
+    }
     buffer.writeln('</div>');
     buffer.writeln(
       '<pre class="diff" data-file="${_escapeHtml(section.filePath)}">'
@@ -2637,6 +2659,9 @@ class ReviewPage {
     );
     if (explainOpen) {
       buffer.writeln(_renderExplainPanel(section.id));
+    }
+    if (noteOpen) {
+      buffer.writeln(_renderNoteEditor(section.id));
     }
     buffer.writeln('<div class="section-actions">');
     if (section.isSimple && section.status == null) {
@@ -2865,6 +2890,73 @@ class ReviewPage {
           _render();
         }).toJS,
       );
+    }
+  }
+
+  /// Wires the per-section "Note" toggle and its Save button. A note is
+  /// only ever read back for the signed-in reviewer themselves (see
+  /// `reviewer_notes`' row-level security), so unlike comments there's no
+  /// list to refresh from anyone else's writes -- saving just updates
+  /// this reviewer's own in-memory copy directly.
+  void _attachNoteListeners() {
+    final noteButtons = outputElement.querySelectorAll('button.note-btn');
+    for (var i = 0; i < noteButtons.length; i++) {
+      final button = noteButtons.item(i) as web.HTMLButtonElement;
+      final sectionId = button.getAttribute('data-note-section-id')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          if (_openNoteSectionIds.contains(sectionId)) {
+            _openNoteSectionIds.remove(sectionId);
+          } else {
+            _openNoteSectionIds.add(sectionId);
+          }
+          _render();
+        }).toJS,
+      );
+    }
+
+    final saveButtons = outputElement.querySelectorAll(
+      'button.note-editor-save',
+    );
+    for (var i = 0; i < saveButtons.length; i++) {
+      final button = saveButtons.item(i) as web.HTMLButtonElement;
+      final sectionId = button.getAttribute('data-note-section-id')!;
+      button.addEventListener(
+        'click',
+        ((web.Event _) {
+          final textarea = outputElement.querySelector(
+            'textarea.note-editor-input[data-note-section-id="${_cssEscape(sectionId)}"]',
+          ) as web.HTMLTextAreaElement?;
+          unawaited(_saveNote(sectionId, textarea?.value ?? ''));
+        }).toJS,
+      );
+    }
+  }
+
+  /// Saves the signed-in reviewer's note for one section, then updates
+  /// the in-memory copy directly (trimmed, or removed entirely if now
+  /// empty) rather than reloading from Supabase -- there's nothing else
+  /// that could have changed this row since only this reviewer can ever
+  /// write to it.
+  Future<void> _saveNote(String sectionId, String body) async {
+    _noteSavingSectionIds.add(sectionId);
+    _noteSaveErrorsBySectionId.remove(sectionId);
+    _render();
+    try {
+      await saveReviewerNote(sectionId: sectionId, body: body);
+      final trimmed = body.trim();
+      if (trimmed.isEmpty) {
+        _reviewerNotesBySectionId.remove(sectionId);
+      } else {
+        _reviewerNotesBySectionId[sectionId] = trimmed;
+      }
+    } catch (error) {
+      _noteSaveErrorsBySectionId[sectionId] = 'Could not save this note.';
+      web.console.error('Save reviewer note failed: $error'.toJS);
+    } finally {
+      _noteSavingSectionIds.remove(sectionId);
+      _render();
     }
   }
 
@@ -4339,6 +4431,32 @@ class ReviewPage {
   /// about (e.g. "checkout.dart:42-48") -- the per-section button doesn't
   /// need this, since the section itself is already visually anchored
   /// where this panel appears.
+  /// A private, per-reviewer note on one section -- visible only to
+  /// whoever wrote it, never anyone else (see `reviewer_notes`' row-level
+  /// security). Just a textarea and a Save button: no AI, no other
+  /// reviewer can ever see or react to it, so there's nothing here beyond
+  /// "write something down for yourself, get it back next time."
+  String _renderNoteEditor(String sectionId) {
+    final saving = _noteSavingSectionIds.contains(sectionId);
+    final error = _noteSaveErrorsBySectionId[sectionId];
+    final existing = _reviewerNotesBySectionId[sectionId] ?? '';
+    final buffer = StringBuffer(
+      '<div class="note-editor" data-note-section-id="${_escapeHtml(sectionId)}">',
+    );
+    if (error != null) {
+      buffer.write('<p class="comment-error">${_escapeHtml(error)}</p>');
+    }
+    buffer.write(
+      '<textarea class="note-editor-input" data-note-section-id="${_escapeHtml(sectionId)}" '
+      'rows="3" placeholder="Only you can see this note…">${_escapeHtml(existing)}</textarea>'
+      '<div class="note-editor-actions">'
+      '<button class="note-editor-save" data-note-section-id="${_escapeHtml(sectionId)}" ${saving ? 'disabled' : ''}>'
+      '${saving ? 'Saving…' : 'Save'}</button>'
+      '</div></div>',
+    );
+    return buffer.toString();
+  }
+
   String _renderExplainPanel(String key, {String? headerLabel}) {
     final buffer = StringBuffer(
       '<div class="explain-panel" data-panel-key="${_escapeHtml(key)}">',
