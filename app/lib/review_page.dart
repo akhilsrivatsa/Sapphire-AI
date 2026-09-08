@@ -657,14 +657,22 @@ class ReviewPage {
   /// Real captured prompt/reasoning pairs for `narrate-pr`'s hook --
   /// unlike [_overallGoalHints] (deduped to distinct prompt text only),
   /// this keeps each entry's file and reasoning too, since the hook
-  /// benefits from the fuller picture. Capped the same way the Edge
-  /// Function itself caps its input (20), so a PR with heavy capture
-  /// doesn't grow the request without bound.
+  /// benefits from the fuller picture. Deduped by the (prompt, reasoning)
+  /// pair, not per section -- found live, one shared agent session across
+  /// every section in a PR (the normal case for a whole-PR capture) sent
+  /// the *same* prompt text once per section (7 sections, 1 real prompt,
+  /// 7 duplicated entries), which was large enough on its own to blow
+  /// Groq's completion budget. Capped the same way the Edge Function
+  /// itself caps its input (20), so a PR with genuinely many distinct
+  /// captured moments still doesn't grow the request without bound.
   List<NarrateAgentContextEntry> _agentContextEntriesForNarrate() {
     final entries = <NarrateAgentContextEntry>[];
+    final seen = <String>{};
     for (final section in _sections) {
       final context = _agentContextBySectionId[section.id];
       if (context == null || context.prompt.isEmpty) continue;
+      final key = '${context.prompt} ${context.reasoningSummary}';
+      if (!seen.add(key)) continue;
       entries.add((
         filePath: section.filePath,
         prompt: context.prompt,
