@@ -18,6 +18,8 @@ import 'explain_block.dart';
 import 'find_usage.dart';
 import 'github_pr_control.dart';
 import 'models.dart';
+import 'narrate_pr_client.dart';
+import 'narrate_pr_persistence.dart';
 import 'navigation_routes.dart';
 import 'persistence.dart';
 import 'pr_comments_client.dart';
@@ -89,6 +91,7 @@ class ReviewPage {
   final FindUsageClient _findUsageClient = const FindUsageClient();
   final DryRunClient _dryRunClient = const DryRunClient();
   final SplitPrClient _splitPrClient = const SplitPrClient();
+  final NarratePrClient _narratePrClient = const NarratePrClient();
   final GitHubPullRequestControlClient _pullRequestControlClient =
       const GitHubPullRequestControlClient();
   final PullRequestCommentsClient _pullRequestCommentsClient =
@@ -197,6 +200,26 @@ class ReviewPage {
   /// everything, same as before this feature existed.
   Set<String>? _activeSplitGroupFilePaths;
   String? _activeSplitGroupTitle;
+
+  /// The current "Walk me through this PR" narrative, if one has been
+  /// computed (this session, or a previous one loaded back from
+  /// Supabase) -- see `PrSplitResult` above for the equivalent Split
+  /// state; same shape of flags for the same reason.
+  NarratePrResult? _narrateResult;
+  bool _narrateLoading = false;
+  String? _narrateError;
+
+  /// Whether the reviewer has ever asked to see the walkthrough this page
+  /// load -- same "never shown until explicitly requested" rule as
+  /// `_splitViewRequested`.
+  bool _narrateViewRequested = false;
+
+  /// Which feature (beat) of the current narrative is showing, for the
+  /// Prev/Next navigation -- same one-at-a-time pattern Dry Run's steps
+  /// already use (`_dryRunStepIndexByKey`), just a single index since
+  /// only one narrative is ever open at a time (unlike Dry Run, which can
+  /// have several open selections at once).
+  int _narrateFeatureIndex = 0;
 
   GitHubPullRequestSnapshot? _pullRequestSnapshot;
   bool _pullRequestControlLoading = false;
@@ -450,6 +473,7 @@ class ReviewPage {
 
     if (pullRequestId != null) {
       unawaited(_loadCachedSplit(pullRequestId));
+      unawaited(_loadCachedNarrative(pullRequestId));
     }
   }
 
@@ -552,6 +576,113 @@ class ReviewPage {
     _workspaceTab = ReviewWorkspaceTab.split;
     if (_splitResult == null && !_splitLoading && _splitError == null) {
       unawaited(_splitThisPr());
+    } else {
+      _render();
+    }
+  }
+
+  /// Loads a previously-computed narrative for this PR, if any -- same
+  /// best-effort, quiet-on-failure shape as [_loadCachedSplit].
+  Future<void> _loadCachedNarrative(String pullRequestId) async {
+    try {
+      final result = await loadPrNarrative(pullRequestId);
+      if (result != null && result.features.isNotEmpty) {
+        _narrateResult = result;
+        _render();
+      }
+    } catch (e) {
+      web.console.error('Failed to load cached PR narrative: $e'.toJS);
+    }
+  }
+
+  /// Computes and caches a fresh narrative for this PR -- always a real
+  /// LLM call, only ever run when a reviewer explicitly clicks "Walk me
+  /// through this PR" or "Recompute" (never automatically), same rule as
+  /// [_splitThisPr].
+  Future<void> _narratePr() async {
+    _narrateLoading = true;
+    _narrateError = null;
+    _render();
+
+    try {
+      final statsBySectionId = <String, FileChangeStats>{
+        for (final section in _sections)
+          section.id: summarizeDiff(_diffTextBySectionId[section.id]),
+      };
+      final result = await _narratePrClient.narratePr(
+        sections: _sections,
+        statsBySectionId: statsBySectionId,
+        diffTextBySectionId: _diffTextBySectionId,
+        aiHintBySectionId: _aiHintBySectionId(),
+        agentContext: _agentContextEntriesForNarrate(),
+      );
+      _narrateResult = result;
+      _narrateFeatureIndex = 0;
+      final pullRequestId = _pullRequestId;
+      if (pullRequestId != null) {
+        unawaited(
+          savePrNarrative(
+            pullRequestId: pullRequestId,
+            result: result,
+          ).catchError((e) {
+            web.console.error('Failed to save PR narrative: $e'.toJS);
+          }),
+        );
+      }
+    } on NarratePrUnavailable catch (e) {
+      _narrateError = e.message;
+    } catch (_) {
+      _narrateError = 'Could not walk through this PR right now.';
+    } finally {
+      _narrateLoading = false;
+      _render();
+    }
+  }
+
+  /// Per-section AI hints for `narrate-pr`, same idea as
+  /// [_aiHintByFilePath] but keyed by section id rather than deduped to
+  /// one per file -- a narrative groups by section, not file, so it
+  /// benefits from every section's own hint rather than just the first
+  /// one seen per file.
+  Map<String, String> _aiHintBySectionId() {
+    final hints = <String, String>{};
+    for (final section in _sections) {
+      final context = _agentContextBySectionId[section.id];
+      if (context == null || context.outcomeSummary.isEmpty) continue;
+      hints[section.id] = context.outcomeSummary;
+    }
+    return hints;
+  }
+
+  /// Real captured prompt/reasoning pairs for `narrate-pr`'s hook --
+  /// unlike [_overallGoalHints] (deduped to distinct prompt text only),
+  /// this keeps each entry's file and reasoning too, since the hook
+  /// benefits from the fuller picture. Capped the same way the Edge
+  /// Function itself caps its input (20), so a PR with heavy capture
+  /// doesn't grow the request without bound.
+  List<NarrateAgentContextEntry> _agentContextEntriesForNarrate() {
+    final entries = <NarrateAgentContextEntry>[];
+    for (final section in _sections) {
+      final context = _agentContextBySectionId[section.id];
+      if (context == null || context.prompt.isEmpty) continue;
+      entries.add((
+        filePath: section.filePath,
+        prompt: context.prompt,
+        reasoning: context.reasoningSummary,
+      ));
+      if (entries.length >= 20) break;
+    }
+    return entries;
+  }
+
+  /// The one action that reveals the walkthrough view -- clicking the
+  /// entry button above the file list. Same "kick off immediately unless
+  /// something's already loaded" shape as [_activateSplitView].
+  void _activateNarrateView() {
+    _narrateViewRequested = true;
+    _workspaceTab = ReviewWorkspaceTab.narrate;
+    if (_narrateResult == null && !_narrateLoading && _narrateError == null) {
+      unawaited(_narratePr());
     } else {
       _render();
     }
@@ -808,6 +939,7 @@ class ReviewPage {
     );
     buffer.writeln(_renderContextFilters());
     buffer.writeln(_renderSplitGroupBanner());
+    buffer.writeln(_renderNarrateEntryButton());
     buffer.writeln(_renderSplitEntryButton());
 
     // Group files by folder (everything before the last "/") so related
@@ -881,6 +1013,11 @@ class ReviewPage {
       '${_renderSplitPanel()}</section>',
     );
     buffer.writeln(
+      '<section id="review-panel-narrate" class="review-tab-panel" '
+      'data-review-panel="narrate" ${_workspaceTab == ReviewWorkspaceTab.narrate ? '' : 'hidden'}>'
+      '${_renderNarratePanel()}</section>',
+    );
+    buffer.writeln(
       '<section id="review-panel-discussion" class="review-tab-panel" '
       'data-review-panel="discussion" ${_workspaceTab == ReviewWorkspaceTab.discussion ? '' : 'hidden'}>'
       '${_renderDiscussionContent()}</section>',
@@ -919,6 +1056,7 @@ class ReviewPage {
     _attachNoteListeners();
     _attachDryRunListeners();
     _attachSplitListeners();
+    _attachNarrateListeners();
     _attachFilterListeners();
     _attachWorkspaceTabListeners();
     _attachReviewerAccountListeners();
@@ -2020,6 +2158,7 @@ class ReviewPage {
         : snapshot.reviews.length + snapshot.requestedReviewers.length;
     final validationCount = snapshot?.gates.length ?? 0;
     final splitCount = _splitResult?.groups.length ?? 0;
+    final narrateCount = _narrateResult?.features.length ?? 0;
     final buffer = StringBuffer();
     buffer.writeln(
       '<header id="review-workspace-header" class="review-toolbar review-workspace-header">',
@@ -2039,15 +2178,19 @@ class ReviewPage {
       '<nav class="review-workspace-tabs" role="tablist" aria-label="Pull request views">',
     );
     for (final tab in ReviewWorkspaceTab.values) {
-      // The Split tab is only shown once explicitly requested (see
-      // `_splitViewRequested`'s doc comment) -- it never just appears in
-      // the tab bar on its own for every PR.
+      // The Split and Walkthrough tabs are only shown once explicitly
+      // requested (see `_splitViewRequested`'s doc comment) -- neither
+      // ever just appears in the tab bar on its own for every PR.
       if (tab == ReviewWorkspaceTab.split && !_splitViewRequested) continue;
+      if (tab == ReviewWorkspaceTab.narrate && !_narrateViewRequested) {
+        continue;
+      }
       final selected = tab == _workspaceTab;
       final count = switch (tab) {
         ReviewWorkspaceTab.changeMap => arcCount,
         ReviewWorkspaceTab.files => fileCount,
         ReviewWorkspaceTab.split => splitCount,
+        ReviewWorkspaceTab.narrate => narrateCount,
         ReviewWorkspaceTab.discussion => discussionCount,
         ReviewWorkspaceTab.validation => validationCount,
       };
@@ -2078,6 +2221,20 @@ class ReviewPage {
     }
     buffer.writeln('</div></div>');
     return buffer.toString();
+  }
+
+  /// The only way the Walkthrough tab becomes visible at all -- a
+  /// prominent entry point above the file list, shown only while the
+  /// walkthrough hasn't been requested yet. Deliberately placed and
+  /// styled as the primary action here (this is the feature meant to
+  /// directly cut review time), with Split's own entry point right below
+  /// it as a secondary action -- explicit-trigger-only either way, same
+  /// rule as everything else in this project.
+  String _renderNarrateEntryButton() {
+    if (_narrateViewRequested || _pullRequestId == null) return '';
+    return '<div class="narrate-entry">'
+        '<button class="narrate-entry-btn">Walk me through this PR</button>'
+        '</div>';
   }
 
   /// The only way the Split tab becomes visible at all -- a small,
@@ -2256,6 +2413,136 @@ class ReviewPage {
     buffer.writeln('</div>');
     return buffer.toString();
   }
+
+  /// The Walkthrough tab's content: a hook and summary, then one feature
+  /// at a time (Prev/Next), scoped to just that feature's real sections
+  /// rather than the full diff. Same loading/error/empty state shape as
+  /// [_renderSplitPanel].
+  String _renderNarratePanel() {
+    final buffer = StringBuffer(
+      '<div class="review-panel-heading"><div><span class="review-panel-kicker">Guided recap</span>'
+      '<h2>Walk me through this PR</h2>'
+      '<p>A short story, one feature at a time -- not the full diff.</p></div></div>',
+    );
+
+    if (_pullRequestId == null) {
+      buffer.writeln(
+        '<p class="split-empty">Walkthroughs aren\'t available in preview mode.</p>',
+      );
+      return buffer.toString();
+    }
+
+    if (_narrateLoading) {
+      buffer.writeln(
+        '<div class="explain-loading split-loading"><span class="spinner-small"></span>Walking through this PR…</div>',
+      );
+      return buffer.toString();
+    }
+
+    final error = _narrateError;
+    if (error != null) {
+      buffer.writeln(
+        '<p class="explain-error split-error">${_escapeHtml(error)} '
+        '<button class="narrate-retry">Try again</button></p>',
+      );
+      return buffer.toString();
+    }
+
+    final result = _narrateResult;
+    if (result == null || result.features.isEmpty) {
+      buffer.writeln(
+        '<button class="narrate-run-btn">Walk me through this PR</button>',
+      );
+      return buffer.toString();
+    }
+
+    if (result.hook.isNotEmpty) {
+      buffer.writeln(
+        '<div class="narrate-hook"><p>${_escapeHtml(result.hook)}</p></div>',
+      );
+    }
+    if (result.overallSummary.isNotEmpty) {
+      buffer.writeln(
+        '<div class="split-overall-summary"><h3>What this PR does</h3>'
+        '<p>${_escapeHtml(result.overallSummary)}</p></div>',
+      );
+    }
+    buffer.writeln(
+      '<div class="split-actions"><button class="narrate-recompute-btn">Recompute</button></div>',
+    );
+
+    final featureIndex = _narrateFeatureIndex.clamp(
+      0,
+      result.features.length - 1,
+    );
+    buffer.write(
+      _renderNarrateFeatureCard(
+        result.features[featureIndex],
+        featureIndex,
+        result.features.length,
+      ),
+    );
+    return buffer.toString();
+  }
+
+  /// One beat of the walkthrough: title + risk badge, before/after/why,
+  /// then the real diff for exactly this feature's sections (which can
+  /// span more than one file). Diffs render read-only here
+  /// (`interactive: false` on `_renderDiffLines`) -- the Files tab
+  /// remains the one place selection, Show usage, and inline comments
+  /// actually attach, so the same line never gets two live anchors in
+  /// the DOM at once.
+  String _renderNarrateFeatureCard(
+    NarrateFeature feature,
+    int index,
+    int total,
+  ) {
+    final buffer = StringBuffer('<article class="narrate-feature">');
+    buffer.writeln(
+      '<div class="narrate-feature-heading"><span>Feature ${index + 1} of $total</span>'
+      '<h3>${_escapeHtml(feature.title)}</h3>'
+      '${feature.risk == null ? '' : '<span class="narrate-risk-badge narrate-risk-${feature.risk!.name}">${_narrateRiskLabel(feature.risk!)}</span>'}'
+      '</div>',
+    );
+    buffer.writeln(
+      '<div class="narrate-before-after">'
+      '<div><span>Before</span><p>${_escapeHtml(feature.before)}</p></div>'
+      '<div><span>After</span><p>${_escapeHtml(feature.after)}</p></div>'
+      '</div>',
+    );
+    if (feature.why.isNotEmpty) {
+      buffer.writeln('<p class="narrate-why">${_escapeHtml(feature.why)}</p>');
+    }
+
+    buffer.writeln('<div class="narrate-feature-sections">');
+    for (final sectionId in feature.sectionIds) {
+      final section = _sections.where((s) => s.id == sectionId).firstOrNull;
+      if (section == null) continue;
+      final diffText = _diffTextBySectionId[section.id] ?? '';
+      buffer.writeln(
+        '<div class="narrate-section-file">${_escapeHtml(section.filePath)}</div>'
+        '<pre class="diff narrate-diff">'
+        '${_renderDiffLines(diffText, section.startLine, section.filePath, interactive: false)}'
+        '</pre>',
+      );
+    }
+    buffer.writeln('</div>');
+
+    buffer.writeln(
+      '<div class="narrate-nav">'
+      '<button class="narrate-prev"${index == 0 ? ' disabled' : ''}>← Prev</button>'
+      '<button class="narrate-next"${index == total - 1 ? ' disabled' : ''}>Next →</button>'
+      '</div>',
+    );
+    buffer.writeln('</article>');
+    return buffer.toString();
+  }
+
+  String _narrateRiskLabel(FeatureRisk level) => switch (level) {
+    FeatureRisk.low => 'Low risk',
+    FeatureRisk.medium => 'Medium risk',
+    FeatureRisk.high => 'High risk',
+  };
 
   String _renderDiscussionContent() {
     final snapshot = _pullRequestSnapshot;
@@ -3365,6 +3652,54 @@ class ReviewPage {
     }
   }
 
+  /// Wires the Walkthrough tab: revealing it, starting/retrying/
+  /// recomputing a narrative, and stepping Prev/Next through its
+  /// features. Same shape as [_attachSplitListeners].
+  void _attachNarrateListeners() {
+    final entryButtons = outputElement.querySelectorAll(
+      'button.narrate-entry-btn',
+    );
+    for (var i = 0; i < entryButtons.length; i++) {
+      (entryButtons.item(i) as web.HTMLButtonElement).addEventListener(
+        'click',
+        ((web.Event _) => _activateNarrateView()).toJS,
+      );
+    }
+
+    final runButtons = outputElement.querySelectorAll(
+      'button.narrate-run-btn, button.narrate-recompute-btn, button.narrate-retry',
+    );
+    for (var i = 0; i < runButtons.length; i++) {
+      (runButtons.item(i) as web.HTMLButtonElement).addEventListener(
+        'click',
+        ((web.Event _) => unawaited(_narratePr())).toJS,
+      );
+    }
+
+    final prevButtons = outputElement.querySelectorAll('button.narrate-prev');
+    for (var i = 0; i < prevButtons.length; i++) {
+      (prevButtons.item(i) as web.HTMLButtonElement).addEventListener(
+        'click',
+        ((web.Event _) {
+          if (_narrateFeatureIndex > 0) _narrateFeatureIndex--;
+          _render();
+        }).toJS,
+      );
+    }
+
+    final nextButtons = outputElement.querySelectorAll('button.narrate-next');
+    for (var i = 0; i < nextButtons.length; i++) {
+      (nextButtons.item(i) as web.HTMLButtonElement).addEventListener(
+        'click',
+        ((web.Event _) {
+          final total = _narrateResult?.features.length ?? 0;
+          if (_narrateFeatureIndex < total - 1) _narrateFeatureIndex++;
+          _render();
+        }).toJS,
+      );
+    }
+  }
+
   /// Scrolls the diff line at [filePath]/[line] into view and briefly
   /// flashes it -- how clicking a "show usage" result actually points a
   /// reviewer at the real code, rather than just naming a file and line
@@ -4187,7 +4522,20 @@ class ReviewPage {
   /// that line so the thread can render as its own block in between (see
   /// [_renderInlineCommentsForLine]), the same way GitHub's own diff view
   /// breaks up a hunk around an inline comment.
-  String _renderDiffLines(String diffText, int startLine, String filePath) {
+  /// [interactive] (default true) controls whether lines get a real
+  /// `data-line` anchor and inline comment threads at all -- turned off
+  /// for a read-only copy of a diff rendered somewhere *other* than its
+  /// one real place in the Files tab (see "Walk me through this PR"'s
+  /// per-feature diff, `_renderNarrateFeatureCard`), so the same line
+  /// doesn't end up with two live `data-line`/comment-thread elements in
+  /// the DOM at once -- selection, Show usage, and inline comments all
+  /// stay anchored to the Files tab's one real copy.
+  String _renderDiffLines(
+    String diffText,
+    int startLine,
+    String filePath, {
+    bool interactive = true,
+  }) {
     final lines = diffText.split('\n');
     final buffer = StringBuffer();
     String? currentClass;
@@ -4218,10 +4566,11 @@ class ReviewPage {
         currentClass = cssClass;
       }
 
-      if (isHeaderLine || cssClass == 'diff-removed') {
+      if (isHeaderLine || cssClass == 'diff-removed' || !interactive) {
         currentEntries.add(
           '<span class="diff-line">${_escapeHtml(line)}</span>',
         );
+        if (!isHeaderLine && cssClass != 'diff-removed') lineNumber++;
         continue;
       }
       currentEntries.add(
