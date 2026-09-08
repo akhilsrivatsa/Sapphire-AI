@@ -1,13 +1,21 @@
 import 'agent_context.dart';
 import 'models.dart';
 
-enum ReviewWorkspaceTab { changeMap, files, split, discussion, validation }
+enum ReviewWorkspaceTab {
+  changeMap,
+  files,
+  split,
+  narrate,
+  discussion,
+  validation,
+}
 
 extension ReviewWorkspaceTabDetails on ReviewWorkspaceTab {
   String get value => switch (this) {
     ReviewWorkspaceTab.changeMap => 'change-map',
     ReviewWorkspaceTab.files => 'files',
     ReviewWorkspaceTab.split => 'split',
+    ReviewWorkspaceTab.narrate => 'narrate',
     ReviewWorkspaceTab.discussion => 'discussion',
     ReviewWorkspaceTab.validation => 'validation',
   };
@@ -16,6 +24,7 @@ extension ReviewWorkspaceTabDetails on ReviewWorkspaceTab {
     ReviewWorkspaceTab.changeMap => 'Change map',
     ReviewWorkspaceTab.files => 'Files',
     ReviewWorkspaceTab.split => 'Split',
+    ReviewWorkspaceTab.narrate => 'Walkthrough',
     ReviewWorkspaceTab.discussion => 'Discussion',
     ReviewWorkspaceTab.validation => 'Validation',
   };

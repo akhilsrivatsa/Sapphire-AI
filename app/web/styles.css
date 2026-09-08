@@ -10142,6 +10142,190 @@ pre.diff div {
   color: #839087;
 }
 
+/* The primary entry point above the file list -- solid/dark, same
+   treatment as .control-primary, deliberately more prominent than
+   Split's outlined .split-entry-btn below it. This is the feature meant
+   to directly cut review time, so it shouldn't read as just another
+   optional tool. */
+.narrate-entry {
+  margin: 0 0 10px;
+}
+
+.narrate-entry-btn {
+  padding: 9px 16px;
+  border: 1px solid #17211a;
+  border-radius: 6px;
+  background: #17211a;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.narrate-entry-btn:hover {
+  border-color: #26352b;
+  background: #26352b;
+}
+
+.narrate-hook {
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border-left: 3px solid #17211a;
+  background: #f7faf8;
+  font-size: 13px;
+  font-style: italic;
+  color: #16221b;
+}
+
+.narrate-hook p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.narrate-feature {
+  padding: 18px 22px;
+  border: 1px solid #d6ddd8;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgba(21, 32, 25, 0.04);
+}
+
+.narrate-feature-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.narrate-feature-heading span {
+  color: #839087;
+  font-size: 8px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.narrate-feature-heading h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+/* A compact inline chip within the heading row -- same colors as
+   Explain's risk badge (`.explain-risk-badge`), but that one only styles
+   correctly nested inside a `.explain-risk-{level}` block, which doesn't
+   fit inline in a heading row here. */
+.narrate-risk-badge {
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+}
+
+.narrate-risk-low {
+  background: var(--success);
+}
+
+.narrate-risk-medium {
+  background: var(--warning);
+}
+
+.narrate-risk-high {
+  background: var(--danger);
+}
+
+.narrate-before-after {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+
+.narrate-before-after > div span {
+  display: block;
+  margin-bottom: 4px;
+  color: #839087;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.narrate-before-after > div p {
+  margin: 0;
+  color: #334039;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.narrate-why {
+  margin: 0 0 14px;
+  padding-top: 10px;
+  border-top: 1px solid #e5e9e6;
+  color: #505c54;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.narrate-feature-sections {
+  margin-bottom: 14px;
+}
+
+.narrate-section-file {
+  margin: 12px 0 4px;
+  color: #69766d;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.narrate-section-file:first-child {
+  margin-top: 0;
+}
+
+.narrate-diff {
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+/* Read-only here (see `_renderDiffLines`'s `interactive: false`) -- no
+   text cursor hint, since these lines aren't selectable for Explain/Show
+   usage/comments the way the Files tab's real copy is. */
+.narrate-diff .diff-line {
+  cursor: default;
+}
+
+.narrate-nav {
+  display: flex;
+  gap: 8px;
+}
+
+.narrate-prev,
+.narrate-next {
+  padding: 7px 14px;
+  border: 1px solid #d3dbd5;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #16221b;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.narrate-prev:hover:not(:disabled),
+.narrate-next:hover:not(:disabled) {
+  border-color: #93cce9;
+  background: #f2faff;
+  color: #116ea7;
+}
+
+.narrate-prev:disabled,
+.narrate-next:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .split-entry {
   margin: 0 0 14px;
 }
