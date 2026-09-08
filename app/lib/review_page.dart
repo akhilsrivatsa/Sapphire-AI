@@ -671,7 +671,7 @@ class ReviewPage {
     for (final section in _sections) {
       final context = _agentContextBySectionId[section.id];
       if (context == null || context.prompt.isEmpty) continue;
-      final key = '${context.prompt} ${context.reasoningSummary}';
+      final key = '${context.prompt} ${context.reasoningSummary}';
       if (!seen.add(key)) continue;
       entries.add((
         filePath: section.filePath,
@@ -2922,19 +2922,26 @@ class ReviewPage {
       }
     }
     buffer.writeln('</div>');
+    // A compact row of icon-only buttons -- same classes/data attributes
+    // as before (nothing about how these are wired up changed, just how
+    // they look), so a PR with many sections doesn't repeat a wall of
+    // full-text buttons for every one of them. Each keeps a `title` for
+    // the tooltip a text label used to provide directly.
+    buffer.writeln('<div class="section-icon-actions">');
     if (agentContext != null) {
       final selected = _openAgentContextSectionId == section.id;
       buffer.writeln(
         '<button class="agent-context-btn${selected ? ' agent-context-btn-active' : ''}" '
-        'data-context-section-id="${section.id}" aria-expanded="$selected">'
-        '<span class="agent-context-pulse"></span>Agent context</button>',
+        'data-context-section-id="${section.id}" aria-expanded="$selected" '
+        'title="Agent context"><span class="agent-context-pulse"></span>🤖</button>',
       );
     }
     final explainOpen = _openExplainSectionIds.contains(section.id);
     if (_hasResolvableContent(section.filePath)) {
       buffer.writeln(
         '<button class="explain-btn${explainOpen ? ' explain-btn-active' : ''}" '
-        'data-explain-section-id="${section.id}" aria-expanded="$explainOpen">Explain</button>',
+        'data-explain-section-id="${section.id}" aria-expanded="$explainOpen" '
+        'title="Explain">💡</button>',
       );
     }
     final noteOpen = _openNoteSectionIds.contains(section.id);
@@ -2943,9 +2950,10 @@ class ReviewPage {
       buffer.writeln(
         '<button class="note-btn${noteOpen ? ' note-btn-active' : ''}${hasNote ? ' note-btn-has-note' : ''}" '
         'data-note-section-id="${section.id}" aria-expanded="$noteOpen" '
-        'title="Private note -- only you can see this">Note</button>',
+        'title="Private note -- only you can see this">📝</button>',
       );
     }
+    buffer.writeln('</div>');
     buffer.writeln('</div>');
     buffer.writeln(
       '<pre class="diff" data-file="${_escapeHtml(section.filePath)}">'
@@ -2961,14 +2969,19 @@ class ReviewPage {
     buffer.writeln('<div class="section-actions">');
     if (section.isSimple && section.status == null) {
       // One-click shortcut for trivial sections — skips picking through the
-      // three buttons below, which stay available in case someone wants to
-      // mark a trivial section "Needs changes" instead (rare, but possible).
+      // segmented control below, which stays available in case someone
+      // wants to mark a trivial section "Needs changes" instead (rare,
+      // but possible).
       buffer.writeln(
         '<button class="status-btn quick-approve-btn" '
         'data-section-id="${section.id}" data-status="${ReviewStatus.lgtm.dbValue}">'
-        'Quick approve</button>',
+        '⚡ Quick approve</button>',
       );
     }
+    // One pill, three segments -- same three buttons/data attributes as
+    // before, just visually grouped into a single unit instead of sitting
+    // as loose, separately-boxed buttons.
+    buffer.writeln('<div class="status-segmented">');
     for (final status in ReviewStatus.values) {
       final activeClass = section.status == status
           ? 'active-${status.dbValue}'
@@ -2976,13 +2989,20 @@ class ReviewPage {
       buffer.writeln(
         '<button class="status-btn $activeClass" '
         'data-section-id="${section.id}" data-status="${status.dbValue}">'
-        '${status.label}</button>',
+        '${_statusIcon(status)} ${status.label}</button>',
       );
     }
     buffer.writeln('</div>');
     buffer.writeln('</div>');
+    buffer.writeln('</div>');
     return buffer.toString();
   }
+
+  String _statusIcon(ReviewStatus status) => switch (status) {
+    ReviewStatus.lgtm => '✓',
+    ReviewStatus.needsChanges => '✗',
+    ReviewStatus.deferred => '⏸',
+  };
 
   /// Renders the detail drawer for the selected section's captured activity.
   String _renderAgentContextDrawer(Section section, AgentContext context) {

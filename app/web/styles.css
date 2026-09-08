@@ -3084,20 +3084,33 @@ summary:focus-visible {
   color: var(--warning);
 }
 
-.agent-context-btn {
-  display: inline-flex;
-  min-height: 30px;
+/* A row of small, icon-only buttons -- see `_renderSection`'s comment:
+   the same Agent context/Explain/Note buttons as always, just no longer
+   spelled out in full-text labels that would otherwise repeat across
+   every section in a PR. Each keeps its own accent-colored border/hover
+   (green/purple/amber) so the category still reads at a glance without
+   needing the label. */
+.section-icon-actions {
+  display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 7px;
-  padding: 5px 9px;
+  gap: 6px;
+}
+
+.agent-context-btn {
+  display: inline-flex;
+  position: relative;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: 1px solid #b4d5cb;
   border-radius: 4px;
   background: #ffffff;
   color: var(--signal-dark);
-  font-family: 'Inter', sans-serif;
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -3107,7 +3120,13 @@ summary:focus-visible {
   background: var(--signal-soft);
 }
 
+/* A small corner dot rather than sitting inline beside the icon, same
+   idea as `.note-btn-has-note::after` -- signals "there's something
+   live here" without needing room next to the emoji. */
 .agent-context-pulse {
+  position: absolute;
+  top: 3px;
+  right: 3px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -3117,18 +3136,17 @@ summary:focus-visible {
 
 .explain-btn {
   display: inline-flex;
-  min-height: 30px;
+  width: 30px;
+  height: 30px;
   flex: 0 0 auto;
   align-items: center;
-  gap: 7px;
-  padding: 5px 9px;
+  justify-content: center;
+  padding: 0;
   border: 1px solid #d6d1f0;
   border-radius: 4px;
   background: #ffffff;
   color: #5b4bc4;
-  font-family: 'Inter', sans-serif;
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -3145,18 +3163,17 @@ summary:focus-visible {
 .note-btn {
   display: inline-flex;
   position: relative;
-  min-height: 30px;
+  width: 30px;
+  height: 30px;
   flex: 0 0 auto;
   align-items: center;
-  gap: 7px;
-  padding: 5px 9px;
+  justify-content: center;
+  padding: 0;
   border: 1px solid #e6d9b8;
   border-radius: 4px;
   background: #ffffff;
   color: #8a6d1f;
-  font-family: 'Inter', sans-serif;
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -3166,11 +3183,13 @@ summary:focus-visible {
   background: #fbf4e0;
 }
 
-/* A small dot on the button itself when a note already exists here, so
-   a reviewer can spot which blocks they've annotated without opening
-   each one. */
+/* A small corner dot when a note already exists here, so a reviewer
+   can spot which blocks they've annotated without opening each one. */
 .note-btn-has-note::after {
   content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -3843,21 +3862,35 @@ pre.diff div {
   color: var(--code-text);
 }
 
+/* Stacked: Quick approve (when offered) on its own row above the
+   segmented decision control, rather than every button loose in one
+   wrapping row. */
 .section-actions {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
   padding: 10px 12px;
   border-top: 1px solid var(--line);
   background: #ffffff;
 }
 
+/* One pill, three segments -- the same three status buttons as before,
+   just grouped into a single visual unit instead of three separately
+   boxed buttons. Each `.status-btn` gives up its own border/radius to
+   the container; a divider line sits between segments instead. */
+.status-segmented {
+  display: flex;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
 .status-btn {
   min-height: 30px;
   padding: 5px 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
+  border: none;
+  border-right: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink-soft);
   font-family: 'Inter', sans-serif;
@@ -3870,32 +3903,36 @@ pre.diff div {
     color 120ms ease;
 }
 
+.status-btn:last-child {
+  border-right: none;
+}
+
 .status-btn:hover {
-  border-color: #98a39b;
   background: var(--surface-hover);
   color: var(--ink);
 }
 
 .status-btn.active-lgtm {
-  border-color: var(--success);
   background: var(--success);
   color: #ffffff;
 }
 
 .status-btn.active-needs_changes {
-  border-color: var(--danger);
   background: var(--danger);
   color: #ffffff;
 }
 
 .status-btn.active-deferred {
-  border-color: var(--warning);
   background: var(--warning);
   color: #ffffff;
 }
 
+/* Quick approve stays its own standalone button -- a shortcut to LGTM,
+   not one of the three segmented states -- so it keeps its own border
+   and radius rather than joining the pill. */
 .quick-approve-btn {
-  border-color: var(--signal);
+  border: 1px solid var(--signal);
+  border-radius: 4px;
   background: var(--signal-soft);
   color: var(--signal-dark);
 }
